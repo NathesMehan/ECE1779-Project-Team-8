@@ -4,11 +4,11 @@ import { Link, useParams } from 'react-router-dom'
 import {
   getActivities,
   ACTIVITY_UPDATED_EVENT,
-} from '../api/mockActivityApi'
+} from '../api/activityApi'
 import {
   getWorkspaces,
   getWorkspaceById,
-} from '../api/mockWorkspaceApi'
+} from '../api/workspaceApi'
 import type { WorkspaceActivity, ActivityType } from '../types/activity'
 import type { Workspace } from '../types/workspace'
 import './ActivityPage.css'
@@ -76,61 +76,60 @@ function ActivityPage() {
 
   useEffect(() => {
     let active = true
+    let fetching = false
 
     setLoading(true)
     setError('')
     setFilter('all')
     setCurrentWorkspace(null)
+    setActivities([])
+    setWorkspaces([])
 
-    async function load() {
+    async function refresh() {
+      if (!active || fetching) return
+      fetching = true
       try {
-        const [workspaceList, activityList] = await Promise.all([
+        const [workspaceList, activityList, workspace] = await Promise.all([
           getWorkspaces(),
           getActivities(workspaceId),
+          workspaceId ? getWorkspaceById(workspaceId) : Promise.resolve(null),
         ])
-
-        const workspace = workspaceId
-          ? await getWorkspaceById(workspaceId)
-          : null
 
         if (!active) return
 
         setWorkspaces(workspaceList)
         setActivities(activityList)
         setCurrentWorkspace(workspace)
-      } catch {
-        if (active) setError('Unable to load activity history.')
+        setError('')
+      } catch (error) {
+        if (active) {
+          setError(error instanceof Error ? error.message : 'Unable to load activity history.')
+        }
       } finally {
+        fetching = false
         if (active) setLoading(false)
       }
     }
 
-    void load()
-
-    // Refresh whenever a mock activity is recorded.
-    function refresh() {
-      void getActivities(workspaceId)
-        .then((result) => {
-          if (active) setActivities(result)
-        })
-        .catch(() => {
-          if (active) setError('Unable to refresh activity.')
-        })
-    }
-
-    window.addEventListener(ACTIVITY_UPDATED_EVENT, refresh)
-    window.addEventListener('storage', refresh)
+    const onRefresh = () => { void refresh() }
+    void refresh()
+    const interval = window.setInterval(onRefresh, 5000)
+    window.addEventListener(ACTIVITY_UPDATED_EVENT, onRefresh)
+    window.addEventListener('focus', onRefresh)
 
     return () => {
       active = false
-      window.removeEventListener(ACTIVITY_UPDATED_EVENT, refresh)
-      window.removeEventListener('storage', refresh)
+      window.clearInterval(interval)
+      window.removeEventListener(ACTIVITY_UPDATED_EVENT, onRefresh)
+      window.removeEventListener('focus', onRefresh)
     }
   }, [workspaceId])
 
   if (loading) {
     return <p>Loading activity timeline...</p>
   }
+
+  if (error && !currentWorkspace) return <p role="alert">{error}</p>
 
   if (workspaceId && !currentWorkspace) {
     return (

@@ -1,4 +1,3 @@
-
 export type ProcessingStatus =
   | 'pending'
   | 'processing'
@@ -12,5 +11,7 @@ export interface WorkspaceDocument {
   size: number
   type: string
   status: ProcessingStatus
+  errorMessage?: string | null
+  processingJobId?: string
   uploadedAt: string
 }

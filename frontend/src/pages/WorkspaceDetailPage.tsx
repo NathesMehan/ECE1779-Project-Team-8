@@ -1,7 +1,7 @@
 
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { getWorkspaceById } from '../api/mockWorkspaceApi'
+import { getWorkspaceById } from '../api/workspaceApi'
 import type { Workspace } from '../types/workspace'
 import './WorkspaceDetailPage.css'
 
@@ -9,20 +9,36 @@ function WorkspaceDetailPage() {
   const { workspaceId } = useParams<{ workspaceId: string }>()
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
 
   useEffect(() => {
+    let active = true
+
+    setLoading(true)
+    setWorkspace(null)
+    setError('')
+
     if (!workspaceId) {
+      setLoading(false)
       return
     }
 
-    let active = true
-
-    getWorkspaceById(workspaceId).then((result) => {
-      if (active) {
-        setWorkspace(result)
-        setLoading(false)
-      }
-    })
+    void getWorkspaceById(workspaceId)
+      .then((result) => {
+        if (active) setWorkspace(result)
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setError(
+            error instanceof Error
+              ? error.message
+              : 'Unable to load workspace.',
+          )
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
 
     return () => {
       active = false
@@ -32,6 +48,8 @@ function WorkspaceDetailPage() {
   if (loading) {
     return <p>Loading workspace...</p>
   }
+
+  if (error) return <p role="alert">{error}</p>
 
   if (!workspace) {
     return (

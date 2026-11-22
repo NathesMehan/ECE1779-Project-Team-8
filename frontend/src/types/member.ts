@@ -1,4 +1,3 @@
-
 import type { WorkspaceRole } from './workspace'
 
 export interface WorkspaceMember {
@@ -11,6 +10,5 @@ export interface WorkspaceMember {
 }
 
 export interface AddMemberInput {
-  name: string
   email: string
 }

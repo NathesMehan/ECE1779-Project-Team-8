@@ -1,6 +1,4 @@
 
-import { recordActivity } from '../api/mockActivityApi'
-
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import {
@@ -8,8 +6,8 @@ import {
   uploadDocument,
   downloadDocument,
   deleteDocument,
-} from '../api/mockDocumentApi'
-import { getWorkspaceById } from '../api/mockWorkspaceApi'
+} from '../api/documentApi'
+import { getWorkspaceById } from '../api/workspaceApi'
 import type { WorkspaceDocument } from '../types/document'
 import './DocumentsPage.css'
 
@@ -24,6 +22,9 @@ function DocumentsPage() {
   const [notice, setNotice] = useState('')
 
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const hasActiveDocuments = documents.some(
+    (file) => file.status === 'pending' || file.status === 'processing'
+  )
 
   async function refreshDocuments(id: string) {
     const result = await getDocuments(id)
@@ -31,7 +32,14 @@ function DocumentsPage() {
   }
 
   useEffect(() => {
+    setLoading(true)
+    setWorkspaceName('')
+    setDocuments([])
+    setError('')
+    setNotice('')
+
     if (!workspaceId) {
+      setLoading(false)
       return
     }
 
@@ -48,8 +56,10 @@ function DocumentsPage() {
 
         setWorkspaceName(workspace?.name || '')
         setDocuments(files)
-      } catch {
-        if (active) setError('Unable to load documents.')
+      } catch (error) {
+        if (active) {
+          setError(error instanceof Error ? error.message : 'Unable to load documents.')
+        }
       } finally {
         if (active) setLoading(false)
       }
@@ -62,10 +72,38 @@ function DocumentsPage() {
     }
   }, [workspaceId])
 
+  useEffect(() => {
+    if (!workspaceId || loading || !hasActiveDocuments) return
+
+    let active = true
+    let timeout: ReturnType<typeof window.setTimeout>
+
+    async function poll() {
+      try {
+        const files = await getDocuments(workspaceId!)
+        if (active) setDocuments(files)
+      } catch (error) {
+        if (active) {
+          setError(error instanceof Error ? error.message : 'Unable to refresh documents.')
+        }
+      } finally {
+        if (active) timeout = window.setTimeout(poll, 2000)
+      }
+    }
+
+    timeout = window.setTimeout(poll, 2000)
+
+    return () => {
+      active = false
+      window.clearTimeout(timeout)
+    }
+  }, [workspaceId, loading, hasActiveDocuments])
+
   async function handleUpload(
     event: React.ChangeEvent<HTMLInputElement>
   ) {
-    const files = Array.from(event.target.files || [])
+    const input = event.currentTarget
+    const files = Array.from(input.files || [])
 
     if (!workspaceId || files.length === 0) return
 
@@ -92,18 +130,18 @@ function DocumentsPage() {
 
       if (successCount > 0) {
         setNotice(
-          `${successCount} file(s) uploaded successfully (mock storage).`
+          `${successCount} file(s) uploaded. Document processing will update automatically.`
         )
       }
 
       if (errors.length > 0) {
         setError(errors.join(' '))
       }
-    } catch {
-      setError('Unable to refresh the document list.')
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Unable to refresh the document list.')
     } finally {
       setUploading(false)
-      event.target.value = ''
+      input.value = ''
     }
   }
 
@@ -117,31 +155,23 @@ function DocumentsPage() {
     try {
       setError('')
       setNotice('')
-      
 
-    await deleteDocument(documentId)
-
-    recordActivity({
-      workspaceId,
-      type: 'document_deleted',
-      description: `Deleted document "${name}"`,
-    })
-
-    await refreshDocuments(workspaceId)
-    setNotice('Document deleted successfully.')
-    
-
-    } catch {
-      setError('Unable to delete the document.')
+      await deleteDocument(workspaceId, documentId)
+      await refreshDocuments(workspaceId)
+      setNotice('Document deleted successfully.')
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Unable to delete the document.')
     }
   }
 
-  async function handleDownload(documentId: string) {
+  async function handleDownload(documentId: string, name: string) {
+    if (!workspaceId) return
+
     try {
       setError('')
-      await downloadDocument(documentId)
-    } catch {
-      setError('Unable to download the document.')
+      await downloadDocument(workspaceId, documentId, name)
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Unable to download the document.')
     }
   }
 
@@ -158,7 +188,7 @@ function DocumentsPage() {
   if (!workspaceName) {
     return (
       <div>
-        <h2>Workspace not found</h2>
+        {error ? <p role="alert">{error}</p> : <h2>Workspace not found</h2>}
         <Link to="/workspaces">← Back to Workspaces</Link>
       </div>
     )
@@ -196,7 +226,7 @@ function DocumentsPage() {
           ref={fileInputRef}
           type="file"
           multiple
-          accept=".pdf,.doc,.docx,.txt,.md,.png,.jpg,.jpeg,.py,.js,.jsx,.ts,.tsx,.json,.csv,.html,.css"
+          accept=".pdf,.docx,.txt,.md,.py"
           onChange={handleUpload}
           style={{ display: 'none' }}
           aria-label="Choose files to upload"
@@ -208,7 +238,7 @@ function DocumentsPage() {
         <div>
           <strong>Your documents, one place.</strong>
           <p>
-            PDF, Word, text, Markdown, images, and source code.
+            PDF, DOCX, text, Markdown, and Python files.
             Maximum 10 MB per file.
           </p>
         </div>
@@ -279,12 +309,15 @@ function DocumentsPage() {
                     <span className={`document-status ${file.status}`}>
                       {file.status}
                     </span>
+                    {file.status === 'failed' && file.errorMessage && (
+                      <p role="alert">{file.errorMessage}</p>
+                    )}
                   </td>
 
                   <td>
                     <div className="document-actions">
                       <button
-                        onClick={() => handleDownload(file.id)}
+                        onClick={() => handleDownload(file.id, file.name)}
                         className="document-download"
                       >
                         Download

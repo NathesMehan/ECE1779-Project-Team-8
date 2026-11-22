@@ -72,6 +72,57 @@ async function requireAuth(req, res, next) {
     next();
 }
 
+// Return applicable errors if necessary
+function integrationError(res, error) {
+    if (error.status) {
+        return res.status(error.status).json({ error: error.message });
+    }
+
+    if (error.code === "22P02") {
+        return res.status(400).json({ error: "Invalid resource ID." });
+    }
+
+    console.error(error);
+    return res.status(500).json({
+        error: "Could not complete the request."
+    });
+}
+
+function integrationRoute(handler) {
+    return async (req, res) => {
+        try {
+            await handler(req, res);
+        } catch (error) {
+            integrationError(res, error);
+        }
+    };
+}
+
+// Return errors if user does not have necessary ownership of workspace
+async function workspaceMembership(workspaceId, userId, ownerOnly = false) {
+    const { rows: [membership] } = await pool.query(
+        `SELECT role FROM workspace_members
+         WHERE workspace_id = $1 AND user_id = $2`,
+        [workspaceId, userId]
+    );
+
+    if (!membership) {
+        throw Object.assign(new Error("Workspace not found."), {
+            status: 404
+        });
+    }
+
+    if (ownerOnly && membership.role !== "owner") {
+        throw Object.assign(
+            new Error("Only the workspace owner can manage members."),
+            { status: 403 }
+        );
+    }
+
+    return membership;
+}
+
+
 //THINGS TO BUILD
 // 1. GET /health: Basic health check
 app.get("/health", (req, res) => {
@@ -144,7 +195,7 @@ api.post("/workspaces", requireAuth, async (req, res) => {
         );
 
         await client.query(
-            `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, "owner")`,
+            `INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'owner')`,
             [workspace.id, userId]
         );
 
@@ -239,7 +290,7 @@ api.post("/auth/login", async (req, res) => {
 
         await pool.query(
             `INSERT INTO sessions (hashed_token, user_id, expires_at) 
-            VALUES ($1, $2, now() + interval "1 day")`,
+            VALUES ($1, $2, now() + interval '1 day')`,
             [tokenHash, user.id]
         )
 
@@ -274,10 +325,16 @@ api.get("/workspaces/:workspaceId/files", requireAuth, async (req, res) => {
         }
 
         const { rows } = await pool.query(
-            `SELECT id, workspace_id AS "workspaceId", 
-                name, media_type AS type, size, 
-                uploaded_at AS "uploadedAt"
-            FROM files WHERE workspace_id = $1 ORDER BY uploaded_at DESC`,
+            `SELECT f.id, f.workspace_id AS "workspaceId",
+                f.name, f.media_type AS type, f.size,
+                f.uploaded_at AS "uploadedAt",
+                j.id AS "processingJobId",
+                COALESCE(j.status, 'pending') AS status,
+                j.error_message AS "errorMessage"
+            FROM files f
+            LEFT JOIN processing_jobs j ON j.file_id = f.id
+            WHERE f.workspace_id = $1
+            ORDER BY f.uploaded_at DESC, f.id DESC`,
             [workspaceId]
         );
 
@@ -436,6 +493,7 @@ api.get("/workspaces/:workspaceId/jobs/:jobId", requireAuth, async (req, res) =>
             `SELECT j.id, j.file_id AS "fileId", 
                 f.workspace_id AS "workspaceId",
                 j.status,
+                j.error_message AS "errorMessage",
                 j.created_at AS "createdAt",
                 j.updated_at AS "updatedAt"
             FROM processing_jobs j JOIN files f ON f.id = j.file_id JOIN workspace_members m ON m.workspace_id = f.workspace_id
@@ -515,7 +573,9 @@ api.post("/workspaces/:workspaceId/queries", requireAuth, async (req, res) => {
             RETURNING id, workspace_id AS "workspaceId",
                 question, file_ids AS "documentIds",
                 file_names AS "documentNames",
-                status, answer, created_at AS "createdAt"`,
+                status, answer,
+                error_message AS "errorMessage",
+                created_at AS "createdAt"`,
             [workspaceId, userId, question.trim(), fileIds, fileNames]
         );
 
@@ -545,6 +605,7 @@ api.get('/workspaces/:workspaceId/queries/:queryId', requireAuth, async (req, re
                 q.file_ids AS "documentIds",
                 q.file_names AS "documentNames",
                 q.status, q.answer,
+                q.error_message AS "errorMessage",
                 q.created_at AS "createdAt",
                 q.updated_at AS "updatedAt"
             FROM query_jobs q 
@@ -590,6 +651,7 @@ api.get("/workspaces/:workspaceId/queries", requireAuth, async (req, res) => {
                 file_ids AS "documentIds",
                 file_names AS "documentNames",
                 status, answer,
+                error_message AS "errorMessage",
                 created_at AS "createdAt",
                 updated_at AS "updatedAt"
             FROM query_jobs WHERE workspace_id = $1
@@ -608,6 +670,151 @@ api.get("/workspaces/:workspaceId/queries", requireAuth, async (req, res) => {
         return res.status(500).json({ error: "Could not load question." });
     }
 });
+
+// 15. GET /auth: Authenticate user
+api.get("/auth/me", requireAuth, (req, res) => {
+    return res.json(req.user);
+});
+
+// 16. POST /auth: Logout user
+api.post("/auth/logout", requireAuth, integrationRoute(async (req, res) => {
+    const hash = createHash("sha256")
+        .update(req.get("Authorization").slice(7))
+        .digest("hex");
+
+    await pool.query(
+        "DELETE FROM sessions WHERE hashed_token = $1",
+        [hash]
+    );
+
+    return res.status(204).send();
+}));
+
+// 17. GET /workspaces: Returns current workspace
+api.get("/workspaces/:workspaceId", requireAuth, integrationRoute(async (req, res) => {
+    const { rows: [workspace] } = await pool.query(
+        `SELECT w.id, w.name, w.description, m.role,
+            w.created_at AS "createdAt"
+         FROM workspaces w
+         JOIN workspace_members m ON m.workspace_id = w.id
+         WHERE w.id = $1 AND m.user_id = $2`,
+        [req.params.workspaceId, req.user.id]
+    );
+
+    if (!workspace) {
+        return res.status(404).json({ error: "Workspace not found." });
+    }
+
+    return res.json(workspace);
+}));
+
+// 18. GET /workspaces/members: Enforce workspace memberships
+api.get("/workspaces/:workspaceId/members", requireAuth, integrationRoute(async (req, res) => {
+    await workspaceMembership(req.params.workspaceId, req.user.id);
+
+    const { rows } = await pool.query(
+        `SELECT u.id, m.workspace_id AS "workspaceId",
+            u.name, u.email, m.role, m.joined_at AS "joinedAt"
+         FROM workspace_members m
+         JOIN users u ON u.id = m.user_id
+         WHERE m.workspace_id = $1
+         ORDER BY (m.role = 'owner') DESC, m.joined_at, u.id`,
+        [req.params.workspaceId]
+    );
+
+    return res.json(rows);
+}));
+
+// 19. POST /workspaces/members: Validate workspace membership
+api.post("/workspaces/:workspaceId/members", requireAuth, integrationRoute(async (req, res) => {
+    const { workspaceId } = req.params;
+    const email = req.body?.email;
+
+    if (typeof email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+        return res.status(400).json({ error: "Enter a valid email address." });
+    }
+
+    await workspaceMembership(workspaceId, req.user.id, true);
+
+    const { rows: [user] } = await pool.query(
+        "SELECT id, name, email FROM users WHERE email = $1",
+        [email.trim().toLowerCase()]
+    );
+
+    if (!user) {
+        return res.status(404).json({ error: "This person must register an account before being added." });
+    }
+
+    const { rows: [member] } = await pool.query(
+        `INSERT INTO workspace_members (workspace_id, user_id, role)
+         VALUES ($1, $2, 'member')
+         ON CONFLICT (workspace_id, user_id) DO NOTHING
+         RETURNING workspace_id AS "workspaceId",
+            role, joined_at AS "joinedAt"`,
+        [workspaceId, user.id]
+    );
+
+    if (!member) {
+        return res.status(409).json({ error: "This user already belongs to the workspace." });
+    }
+
+    return res.status(201).json({ ...user, ...member });
+}));
+
+// 20. DELETE /workspaces/members: Delete members from workspace
+api.delete("/workspaces/:workspaceId/members/:memberId", requireAuth, integrationRoute(async (req, res) => {
+    const { workspaceId, memberId } = req.params;
+
+    await workspaceMembership(workspaceId, req.user.id, true);
+
+    const { rows: [member] } = await pool.query(
+        `SELECT role FROM workspace_members
+         WHERE workspace_id = $1 AND user_id = $2`,
+        [workspaceId, memberId]
+    );
+
+    if (!member) {
+        return res.status(404).json({ error: "Member not found." });
+    }
+
+    if (member.role === "owner") {
+        return res.status(403).json({ error: "The workspace owner cannot be removed." });
+    }
+
+    const { rowCount } = await pool.query(
+        `DELETE FROM workspace_members
+         WHERE workspace_id = $1 AND user_id = $2 AND role = 'member'`,
+        [workspaceId, memberId]
+    );
+
+    if (!rowCount) {
+        return res.status(404).json({ error: "Member not found." });
+    }
+
+    return res.status(204).send();
+}));
+
+// 21. GET /activities: Return workspace activity
+api.get("/activities", requireAuth, integrationRoute(async (req, res) => {
+    const workspaceId = req.query.workspaceId;
+
+    if (workspaceId !== undefined && typeof workspaceId !== "string") {
+        return res.status(400).json({ error: "Invalid workspace ID." });
+    }
+
+    const { rows } = await pool.query(
+        `SELECT a.id, a.workspace_id AS "workspaceId",
+            a.type, a.description, a.created_at AS "createdAt"
+         FROM workspace_activities a
+         JOIN workspace_members m ON m.workspace_id = a.workspace_id
+         WHERE m.user_id = $1 AND ($2::uuid IS NULL OR a.workspace_id = $2::uuid)
+         ORDER BY a.created_at DESC, a.id DESC
+         LIMIT 500`,
+        [req.user.id, workspaceId ?? null]
+    );
+
+    return res.json(rows);
+}));
 
 
 app.use((err, req, res, next) => {

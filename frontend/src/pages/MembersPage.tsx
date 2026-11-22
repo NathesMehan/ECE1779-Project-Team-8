@@ -5,8 +5,8 @@ import {
   getMembers,
   addMember,
   removeMember,
-} from '../api/mockMemberApi'
-import { getWorkspaceById } from '../api/mockWorkspaceApi'
+} from '../api/memberApi'
+import { getWorkspaceById } from '../api/workspaceApi'
 import type { WorkspaceMember } from '../types/member'
 import type { Workspace } from '../types/workspace'
 import Button from '../components/Button'
@@ -18,7 +18,6 @@ function MembersPage() {
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
   const [members, setMembers] = useState<WorkspaceMember[]>([])
   const [email, setEmail] = useState('')
-  const [name, setName] = useState('')
   const [showForm, setShowForm] = useState(false)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -28,6 +27,14 @@ function MembersPage() {
   const isOwner = workspace?.role === 'owner'
 
   useEffect(() => {
+    setLoading(true)
+    setWorkspace(null)
+    setMembers([])
+    setEmail('')
+    setShowForm(false)
+    setError('')
+    setNotice('')
+
     if (!workspaceId) {
       setLoading(false)
       return
@@ -47,8 +54,10 @@ function MembersPage() {
           const memberList = await getMembers(workspaceId!)
           if (active) setMembers(memberList)
         }
-      } catch {
-        if (active) setError('Unable to load workspace members.')
+      } catch (error) {
+        if (active) {
+          setError(error instanceof Error ? error.message : 'Unable to load workspace members.')
+        }
       } finally {
         if (active) setLoading(false)
       }
@@ -71,13 +80,12 @@ function MembersPage() {
     setSaving(true)
 
     try {
-      const newMember = await addMember(workspaceId, { name, email })
+      const newMember = await addMember(workspaceId, { email })
 
       setMembers((previous) => [...previous, newMember])
-      setName('')
       setEmail('')
       setShowForm(false)
-      setNotice('Member added to the mock workspace.')
+      setNotice('Member added successfully.')
     } catch (error) {
       setError(
         error instanceof Error ? error.message : 'Unable to add member.'
@@ -122,7 +130,7 @@ function MembersPage() {
   if (!workspace) {
     return (
       <div>
-        <h2>Workspace not found</h2>
+        {error ? <p role="alert">{error}</p> : <h2>Workspace not found</h2>}
         <Link to="/workspaces">← Back to Workspaces</Link>
       </div>
     )
@@ -171,22 +179,8 @@ function MembersPage() {
         <form className="member-form" onSubmit={handleAddMember}>
         <h2>Add a Team Member</h2>
         <p>
-            Add a member by name and email. This is a mock membership record;
-            no invitation will be sent.
+            Enter the email address of someone who has already registered an account.
         </p>
-
-        {/* Full Name field */}
-        <label htmlFor="member-name">Display Name (Nickname)</label>
-        <input
-            id="member-name"
-            type="text"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            placeholder="e.g. John Smith"
-            required
-            maxLength={100}
-            style={{ marginBottom: '18px' }}
-        />
 
         {/* Email Address field */}
         <label htmlFor="member-email">Email Address</label>
@@ -272,15 +266,14 @@ function MembersPage() {
         <h3>Workspace Permissions</h3>
         <p>
           <strong>Owner:</strong> Can manage workspace members,
-          documents, and workspace settings.
+          documents, and AI queries.
         </p>
         <p>
           <strong>Member:</strong> Can collaborate using workspace
           documents and AI features.
         </p>
         <small>
-          Permissions are simulated in this frontend. The backend
-          will enforce access control when integrated.
+          Only workspace owners can add or remove members.
         </small>
       </div>
     </div>

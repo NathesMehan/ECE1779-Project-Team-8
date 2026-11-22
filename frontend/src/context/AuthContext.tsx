@@ -1,70 +1,106 @@
-
 import {
   createContext,
   useContext,
+  useEffect,
   useState,
   type ReactNode,
 } from 'react'
-
-import type {
-  User,
-  LoginInput,
-  RegisterInput,
-} from '../types/auth'
-
+import type { User, LoginInput, RegisterInput } from '../types/auth'
 import {
   loginUser,
   registerUser,
   logoutUser,
   getCurrentUser,
-} from '../api/mockAuthApi'
+} from '../api/authApi'
+import { AUTH_EXPIRED_EVENT, AUTH_TOKEN_KEY } from '../api/apiClient'
 
 interface AuthContextType {
   user: User | null
   isAuthenticated: boolean
+  isLoading: boolean
+  sessionError: string
   login: (input: LoginInput) => Promise<void>
   register: (input: RegisterInput) => Promise<void>
   logout: () => void
 }
 
-const AuthContext = createContext<AuthContextType | undefined>(
-  undefined
-)
+const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
-export function AuthProvider({
-  children,
-}: {
-  children: ReactNode
-}) {
-  const [user, setUser] = useState<User | null>(
-    () => getCurrentUser()
-  )
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<User | null>(null)
+  const [isLoading, setIsLoading] = useState(true)
+  const [sessionError, setSessionError] = useState('')
+
+  useEffect(() => {
+    let active = true
+
+    const token = localStorage.getItem(AUTH_TOKEN_KEY)
+
+    const isCurrentSession = () =>
+      active && token === localStorage.getItem(AUTH_TOKEN_KEY)
+
+    function expireSession() {
+      setUser(null)
+      setSessionError('')
+      setIsLoading(false)
+    }
+
+    window.addEventListener(AUTH_EXPIRED_EVENT, expireSession)
+
+    void getCurrentUser()
+      .then((restored) => {
+        if (isCurrentSession()) setUser(restored)
+      })
+      .catch((error: unknown) => {
+        if (isCurrentSession()) {
+          setSessionError(
+            error instanceof Error
+              ? error.message
+              : 'Unable to restore your session.',
+          )
+        }
+      })
+      .finally(() => {
+        if (active) setIsLoading(false)
+      })
+
+    return () => {
+      active = false
+      window.removeEventListener(AUTH_EXPIRED_EVENT, expireSession)
+    }
+  }, [])
 
   async function login(input: LoginInput) {
-    const authenticatedUser = await loginUser(input)
-    setUser(authenticatedUser)
+    const authenticated = await loginUser(input)
+    setSessionError('')
+    setUser(authenticated)
   }
 
   async function register(input: RegisterInput) {
-    const newUser = await registerUser(input)
-    setUser(newUser)
+    const authenticated = await registerUser(input)
+    setSessionError('')
+    setUser(authenticated)
   }
 
   function logout() {
-    logoutUser()
     setUser(null)
+    setSessionError('')
+
+    void logoutUser().catch(() => {
+      console.warn('Signed out locally; server session revocation failed.')
+    })
   }
 
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        isAuthenticated: user !== null,
-        login,
-        register,
-        logout,
-      }}
-    >
+    <AuthContext.Provider value={{
+      user,
+      isAuthenticated: user !== null,
+      isLoading,
+      sessionError,
+      login,
+      register,
+      logout,
+    }}>
       {children}
     </AuthContext.Provider>
   )

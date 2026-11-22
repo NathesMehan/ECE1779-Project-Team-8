@@ -6,7 +6,7 @@ import Button from '../components/Button'
 import './AuthPage.css'
 
 function LoginPage() {
-  const { login, isAuthenticated } = useAuth()
+  const { login, isAuthenticated, isLoading } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
 
@@ -35,6 +35,10 @@ function LoginPage() {
     } finally {
       setLoading(false)
     }
+  }
+
+  if (isLoading) {
+    return <p>Checking your session...</p>
   }
 
   if (isAuthenticated) {
@@ -120,9 +124,6 @@ function LoginPage() {
             <Link to="/register">Create an account</Link>
           </p>
 
-          <div className="auth-demo-note">
-            Demo authentication — use test credentials only.
-          </div>
         </div>
       </div>
     </div>

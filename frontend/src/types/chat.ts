@@ -1,4 +1,3 @@
-
 import type { ProcessingStatus } from './document'
 
 export interface ChatJob {
@@ -9,6 +8,7 @@ export interface ChatJob {
   documentNames: string[]
   status: ProcessingStatus
   answer: string | null
+  errorMessage?: string | null
   createdAt: string
 }
 

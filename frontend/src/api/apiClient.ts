@@ -1,5 +1,7 @@
 
 const API_PREFIX = '/api'
+export const AUTH_TOKEN_KEY = 'llm-context-token'
+export const AUTH_EXPIRED_EVENT = 'auth-session-expired'
 
 
 export class ApiError extends Error {
@@ -17,7 +19,7 @@ export class ApiError extends Error {
 export async function apiFetch(
   path: string,
   options: RequestInit = {},
-  token?: string
+  token: string | null = localStorage.getItem(AUTH_TOKEN_KEY)
 ): Promise<Response> {
   const headers = new Headers(options.headers)
 
@@ -45,6 +47,15 @@ export async function apiFetch(
   }
 
   if (!response.ok) {
+    if (
+      response.status === 401 &&
+      token &&
+      token === localStorage.getItem(AUTH_TOKEN_KEY)
+    ) {
+      localStorage.removeItem(AUTH_TOKEN_KEY)
+      window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT))
+    }
+
     let message = `Request failed (${response.status})`
 
     try {
@@ -82,7 +93,7 @@ export async function apiFetch(
 export async function apiJson<T>(
   path: string,
   options: RequestInit = {},
-  token?: string
+  token?: string | null
 ): Promise<T> {
   const headers = new Headers(options.headers)
 

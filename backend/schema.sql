@@ -86,3 +86,119 @@ CREATE TABLE IF NOT EXISTS query_jobs (
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Record future activity:
+ALTER TABLE workspace_members
+    ADD COLUMN IF NOT EXISTS joined_at timestamptz NOT NULL DEFAULT now();
+
+CREATE INDEX IF NOT EXISTS workspace_members_user_idx
+    ON workspace_members (user_id);
+
+CREATE TABLE IF NOT EXISTS workspace_activities (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id uuid NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    type text NOT NULL CHECK (type IN (
+        'workspace_created', 'document_uploaded', 'document_deleted',
+        'member_added', 'member_removed', 'ai_completed'
+    )),
+    description text NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS workspace_activities_history_idx
+    ON workspace_activities (workspace_id, created_at DESC);
+
+CREATE OR REPLACE FUNCTION record_workspace_activity()
+RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    target_workspace uuid;
+    event_type text;
+    event_description text;
+    member_name text;
+    member_email text;
+BEGIN
+    IF TG_TABLE_NAME = 'workspaces' THEN
+        target_workspace := NEW.id;
+        event_type := 'workspace_created';
+        event_description := format('Created workspace "%s"', NEW.name);
+
+    ELSIF TG_TABLE_NAME = 'files' THEN
+        IF TG_OP = 'INSERT' THEN
+            target_workspace := NEW.workspace_id;
+            event_type := 'document_uploaded';
+            event_description := format('Uploaded document "%s"', NEW.name);
+        ELSE
+            target_workspace := OLD.workspace_id;
+            event_type := 'document_deleted';
+            event_description := format('Deleted document "%s"', OLD.name);
+        END IF;
+
+    ELSIF TG_TABLE_NAME = 'workspace_members' THEN
+        IF TG_OP = 'INSERT' THEN
+            IF NEW.role = 'owner' THEN RETURN NULL; END IF;
+
+            target_workspace := NEW.workspace_id;
+            event_type := 'member_added';
+
+            SELECT name, email INTO member_name, member_email
+            FROM users WHERE id = NEW.user_id;
+        ELSE
+            IF OLD.role = 'owner' THEN RETURN NULL; END IF;
+
+            target_workspace := OLD.workspace_id;
+            event_type := 'member_removed';
+
+            SELECT name, email INTO member_name, member_email
+            FROM users WHERE id = OLD.user_id;
+        END IF;
+
+        event_description := format(
+            '%s member "%s" (%s)',
+            CASE WHEN TG_OP = 'INSERT' THEN 'Added' ELSE 'Removed' END,
+            COALESCE(member_name, 'Deleted account'),
+            COALESCE(member_email, 'account removed')
+        );
+
+    ELSIF TG_TABLE_NAME = 'query_jobs' THEN
+        IF NEW.status <> 'completed'
+           OR OLD.status IS NOT DISTINCT FROM NEW.status THEN
+            RETURN NULL;
+        END IF;
+
+        target_workspace := NEW.workspace_id;
+        event_type := 'ai_completed';
+        event_description := format(
+            'Completed AI query: "%s"', left(NEW.question, 100)
+        );
+    END IF;
+
+    -- Skip events caused by deleting the entire workspace.
+    IF target_workspace IS NOT NULL
+       AND EXISTS (SELECT 1 FROM workspaces WHERE id = target_workspace) THEN
+        INSERT INTO workspace_activities (workspace_id, type, description)
+        VALUES (target_workspace, event_type, event_description);
+    END IF;
+
+    RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS workspace_activity ON workspaces;
+CREATE TRIGGER workspace_activity
+AFTER INSERT ON workspaces
+FOR EACH ROW EXECUTE FUNCTION record_workspace_activity();
+
+DROP TRIGGER IF EXISTS document_activity ON files;
+CREATE TRIGGER document_activity
+AFTER INSERT OR DELETE ON files
+FOR EACH ROW EXECUTE FUNCTION record_workspace_activity();
+
+DROP TRIGGER IF EXISTS member_activity ON workspace_members;
+CREATE TRIGGER member_activity
+AFTER INSERT OR DELETE ON workspace_members
+FOR EACH ROW EXECUTE FUNCTION record_workspace_activity();
+
+DROP TRIGGER IF EXISTS query_activity ON query_jobs;
+CREATE TRIGGER query_activity
+AFTER UPDATE OF status ON query_jobs
+FOR EACH ROW EXECUTE FUNCTION record_workspace_activity();

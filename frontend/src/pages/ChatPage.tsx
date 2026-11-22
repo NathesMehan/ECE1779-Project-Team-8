@@ -1,9 +1,9 @@
 
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { getWorkspaces, getWorkspaceById } from '../api/mockWorkspaceApi'
-import { getDocuments } from '../api/mockDocumentApi'
-import { getChatHistory, submitChatQuery } from '../api/mockChatApi'
+import { getWorkspaces, getWorkspaceById } from '../api/workspaceApi'
+import { getDocuments } from '../api/documentApi'
+import { getChatHistory, submitChatQuery } from '../api/chatApi'
 import type { Workspace } from '../types/workspace'
 import type { WorkspaceDocument } from '../types/document'
 import type { ChatJob } from '../types/chat'
@@ -53,8 +53,10 @@ function ChatPage() {
         setWorkspace(currentWorkspace)
         setDocuments(files)
         setJobs(history)
-      } catch {
-        if (active) setError('Unable to load AI Chat.')
+      } catch (error) {
+        if (active) {
+          setError(error instanceof Error ? error.message : 'Unable to load AI Chat.')
+        }
       } finally {
         if (active) setLoading(false)
       }
@@ -67,35 +69,51 @@ function ChatPage() {
     }
   }, [workspaceId])
 
-  // Refresh mock job statuses while queries are unfinished.
+  // Refresh document readiness and server-side query results.
   useEffect(() => {
     if (!workspaceId || !workspace) return
-
-    const hasActiveJobs = jobs.some(
-      (job) => job.status === 'pending' || job.status === 'processing'
-    )
-
-    if (!hasActiveJobs) return
-
     let active = true
+    let timer: number | undefined
 
-    const interval = window.setInterval(async () => {
+    async function refresh() {
       try {
-        const updated = await getChatHistory(workspaceId)
-
-        if (active) setJobs(updated)
-      } catch {
-        if (active) setError('Unable to refresh chat status.')
+        const [history, files] = await Promise.all([
+          getChatHistory(workspaceId!),
+          getDocuments(workspaceId!),
+        ])
+        if (!active) return
+        const serverIds = new Set(history.map((job) => job.id))
+        setJobs((previous) => [
+          ...history,
+          ...previous.filter((job) => !serverIds.has(job.id)),
+        ])
+        setDocuments(files)
+        const readyIds = new Set(
+          files.filter((file) => file.status === 'completed').map((file) => file.id),
+        )
+        setSelectedIds((previous) => previous.filter((id) => readyIds.has(id)))
+      } catch (error) {
+        if (active) {
+          setError(error instanceof Error ? error.message : 'Unable to refresh chat.')
+        }
+      } finally {
+        if (active) timer = window.setTimeout(refresh, 2000)
       }
-    }, 500)
+    }
+
+    timer = window.setTimeout(refresh, 2000)
 
     return () => {
       active = false
-      window.clearInterval(interval)
+      window.clearTimeout(timer)
     }
-  }, [workspaceId, workspace, jobs])
+  }, [workspaceId, workspace])
 
   function toggleDocument(id: string) {
+    if (!selectedIds.includes(id) && selectedIds.length >= 10) {
+      setError('Select at most 10 documents.')
+      return
+    }
     setSelectedIds((previous) =>
       previous.includes(id)
         ? previous.filter((item) => item !== id)
@@ -118,7 +136,9 @@ function ChatPage() {
         documentIds: selectedIds,
       })
 
-      setJobs((previous) => [...previous, job])
+      setJobs((previous) =>
+        previous.some((item) => item.id === job.id) ? previous : [...previous, job],
+      )
       setQuestion('')
     } catch (error) {
       setError(
@@ -132,6 +152,8 @@ function ChatPage() {
   if (loading) {
     return <p>Loading AI Chat...</p>
   }
+
+  if (error && !workspace) return <p role="alert">{error}</p>
 
   // The sidebar's AI Chat link opens a workspace chooser.
   if (!workspaceId) {
@@ -286,7 +308,7 @@ function ChatPage() {
                       )}
 
                       {job.status === 'failed' && (
-                        <p>Unable to process this question.</p>
+                        <p>{job.errorMessage || 'Unable to process this question.'}</p>
                       )}
 
                       <div className="chat-job-details">
@@ -298,7 +320,7 @@ function ChatPage() {
                         </span>
                       </div>
                     </div>
-                    <small>Workspace Assistant · Mock</small>
+                    <small>Workspace Assistant</small>
                   </div>
                 </div>
               ))

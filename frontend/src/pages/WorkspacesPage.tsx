@@ -3,16 +3,39 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import Button from '../components/Button'
 import CreateWorkspaceForm from '../components/CreateWorkspaceForm'
-import { getWorkspaces, createWorkspace } from '../api/mockWorkspaceApi'
+import { getWorkspaces, createWorkspace } from '../api/workspaceApi'
 import type { Workspace } from '../types/workspace'
 import './WorkspacesPage.css'
 
 function WorkspacesPage() {
   const [showForm, setShowForm] = useState(false)
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
 
   useEffect(() => {
-    getWorkspaces().then(setWorkspaces)
+    let active = true
+
+    void getWorkspaces()
+      .then((result) => {
+        if (active) setWorkspaces(result)
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setError(
+            error instanceof Error
+              ? error.message
+              : 'Unable to load workspaces.',
+          )
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
   }, [])
 
   async function handleCreateWorkspace(
@@ -24,6 +47,9 @@ function WorkspacesPage() {
     setWorkspaces((previous) => [...previous, newWorkspace])
     setShowForm(false)
   }
+
+  if (loading) return <p>Loading workspaces...</p>
+  if (error) return <p role="alert">{error}</p>
 
   return (
     <div>

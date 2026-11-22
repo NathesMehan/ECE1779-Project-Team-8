@@ -5,7 +5,7 @@ import './CreateWorkspaceForm.css'
 
 type CreateWorkspaceFormProps = {
   onCancel: () => void
-  onCreate: (name: string, description: string) => void
+  onCreate: (name: string, description: string) => Promise<void>
 }
 
 function CreateWorkspaceForm({
@@ -14,15 +14,29 @@ function CreateWorkspaceForm({
 }: CreateWorkspaceFormProps) {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
 
     const trimmedName = name.trim()
+    if (!trimmedName || saving) return
 
-    if (!trimmedName) return
+    setSaving(true)
+    setError('')
 
-    onCreate(trimmedName, description.trim())
+    try {
+      await onCreate(trimmedName, description.trim())
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : 'Unable to create workspace.',
+      )
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -52,13 +66,20 @@ function CreateWorkspaceForm({
         rows={4}
       />
 
+      {error && <p role="alert">{error}</p>}
+
       <div className="workspace-form-actions">
-        <Button type="button" variant="secondary" onClick={onCancel}>
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={onCancel}
+          disabled={saving}
+        >
           Cancel
         </Button>
 
-        <Button type="submit">
-          Create Workspace
+        <Button type="submit" disabled={saving}>
+          {saving ? 'Creating...' : 'Create Workspace'}
         </Button>
       </div>
     </form>
