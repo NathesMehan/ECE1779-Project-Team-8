@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: frontend
-          image: context-workspace-frontend:dev
+          image: ece1779-frontend:integration-v1
           imagePullPolicy: Never
           ports:
             - containerPort: 80

@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: backend
-          image: ece1779-backend:dev
+          image: ece1779-backend:integration-v1
           imagePullPolicy: Never
           ports:
             - containerPort: 3000

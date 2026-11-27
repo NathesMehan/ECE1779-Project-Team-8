@@ -36,3 +36,9 @@ spec:
                 secretKeyRef:
                   name: postgres-env
                   key: POSTGRES_PASSWORD
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: gemini-env
+                  key: GEMINI_API_KEY
+                  optional: true
