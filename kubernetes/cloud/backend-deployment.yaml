@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: backend
-          image: registry.digitalocean.com/ece1779-team8-frontend/frontend:backend-integration-v1
+          image: registry.digitalocean.com/ece1779-team8-frontend/frontend:backend-ws-57f1ae0
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000

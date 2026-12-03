@@ -81,7 +81,11 @@ The [database schema](backend/schema.sql) also defines activity triggers. A trig
 ### 3.5 Cloud Infrastructure & Deployment Architecture
 **Responsible: Nathes**
 
-[Explain Docker Compose, Kubernetes orchestration, DigitalOcean infrastructure, persistent volumes, monitoring, and networking.]
+Docker Compose runs Nginx and the React frontend, the Express API, the background worker, and PostgreSQL on a shared local network. The frontend proxies `/api/` to the backend. Both the API and the worker reach PostgreSQL at `db:5432` in Compose and at `postgres:5432` in Kubernetes.
+
+We tested the Kubernetes manifests in minikube before deploying to DigitalOcean Kubernetes in Toronto. The frontend, API, and worker run as separate Deployments. DigitalOcean pulls their images from a private container registry. PostgreSQL runs as a single replica with a 1 GiB PersistentVolumeClaim backed by DigitalOcean Block Storage. The pod can be replaced while retaining its database files on the volume.
+
+A Cilium Gateway exposes the frontend Service over HTTPS and redirects HTTP requests. Duck DNS points the hostname to the DigitalOcean load balancer, and cert-manager obtains the Let's Encrypt certificate. Kubernetes Secrets supply the database credentials and Gemini key. DigitalOcean Insights shows CPU and memory usage for the worker node.
 
 ### 3.6 Advanced Features
 **Responsible: Lucas and Nathes**
@@ -190,26 +194,27 @@ The following software is required for local development:
 
 **Responsible: Nathes**
 
-Use a checkout containing the integrated frontend, backend, and worker. With Docker Desktop running, open a terminal in the repository root. If `.env` does not exist, copy `.env.example` to `.env` using `cp .env.example .env` on macOS/Linux or `Copy-Item .env.example .env` in PowerShell.
-
-Set `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` in `.env`. For an existing PostgreSQL volume, retain its existing database credentials. Add the following settings to `.env` when needed:
-
-```dotenv
-GEMINI_API_KEY=
-GEMINI_MODEL=
-```
-
-A Gemini key is optional for document extraction and required for AI answers. An empty `GEMINI_MODEL` uses the worker's default model; set it to a model accessible to your Gemini project if needed. Keep actual credentials in the untracked `.env` file.
-
-Start PostgreSQL, apply the schema, and then build and start the application:
+Clone the repository and open its root directory. If you already have a checkout, use a version containing the integrated frontend, backend, and worker.
 
 ```bash
-docker compose up -d --wait db
-docker compose exec -T db sh -c 'psql -v ON_ERROR_STOP=1 -1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /docker-entrypoint-initdb.d/01-schema.sql'
-docker compose up -d --build backend worker frontend
+git clone https://github.com/NathesMehan/ECE1779-Project-Team-8.git
+cd ECE1779-Project-Team-8
 ```
 
-Open [http://localhost:8080](http://localhost:8080). Register a server account to use the application. Accounts, workspaces, uploaded files, chats, and activities previously created by the browser mock APIs are not automatically migrated.
+Start Docker Desktop or your local Docker engine. If `.env` does not exist, copy `.env.example` to `.env` using `Copy-Item .env.example .env` in PowerShell or `cp .env.example .env` on macOS/Linux.
+
+Set `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` in `.env`. For an existing PostgreSQL volume, use the credentials it was initialized with. Set `GEMINI_API_KEY` to test AI answers. Document extraction works without a key. Leave `GEMINI_MODEL` blank to use the worker's default, or set it to a model your Gemini project can access. Keep real credentials in the ignored `.env` file.
+
+From the repo root, start PostgreSQL, apply the schema, and build and start the other services:
+
+```powershell
+docker compose up -d --wait db
+docker compose exec -T db sh -c 'psql -v ON_ERROR_STOP=1 -1 -U $POSTGRES_USER -d $POSTGRES_DB -f /docker-entrypoint-initdb.d/01-schema.sql'
+docker compose up -d --build backend worker frontend
+docker compose ps
+```
+
+Open [http://localhost:8080](http://localhost:8080) and register a test account.
 
 ### 6.3 Database & Backend Setup
 
@@ -405,11 +410,43 @@ kubectl --context=minikube rollout status deployment/postgres --timeout=120s
 ## 7. Deployment Information
 **Responsible: Nathes**
 
-[Provide the live DigitalOcean application URL, deployment procedure, Kubernetes configuration, persistent storage setup, and cloud verification results.]
+**Live application** · [https://ece1779-team8.duckdns.org](https://ece1779-team8.duckdns.org)
 
-**Live Application:** [URL]
+Use a DigitalOcean Kubernetes cluster with an accepted `cilium` GatewayClass and connect it to the private DigitalOcean container registry. The cloud Deployment manifests reference the three images published for this deployment. If rebuilding them, push the new images to the registry and update the image references. Set the PowerShell variable `$doksConfig` to the path of your DigitalOcean kubeconfig and run the commands from the repo root.
 
-**Include:** Relevant deployment and monitoring evidence.
+In the `default` namespace, create `postgres-env` with `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD`. Create `gemini-env` with `GEMINI_API_KEY`. Use private environment files with `kubectl create secret generic --from-env-file` and keep the files outside Git.
+
+**Deploy the app.** The PostgreSQL claim uses the cluster's default `do-block-storage` class. Wait for PostgreSQL, apply the schema, then start the API, worker, and frontend.
+
+```powershell
+kubectl --kubeconfig="$doksConfig" apply -f kubernetes/postgres-pvc.yaml -f kubernetes/postgres-deployment.yaml -f kubernetes/postgres-service.yaml
+kubectl --kubeconfig="$doksConfig" rollout status deployment/postgres --timeout=180s
+Get-Content -Raw ./backend/schema.sql |
+  kubectl --kubeconfig="$doksConfig" exec -i deployment/postgres -- sh -c 'psql -v ON_ERROR_STOP=1 --single-transaction -U $POSTGRES_USER -d $POSTGRES_DB -f -'
+kubectl --kubeconfig="$doksConfig" apply -f kubernetes/backend-service.yaml -f kubernetes/cloud/backend-deployment.yaml -f kubernetes/cloud/worker-deployment.yaml
+kubectl --kubeconfig="$doksConfig" rollout status deployment/backend --timeout=180s
+kubectl --kubeconfig="$doksConfig" apply -f kubernetes/frontend-configmap.yaml -f kubernetes/frontend-service.yaml -f kubernetes/cloud/frontend-deployment.yaml
+kubectl --kubeconfig="$doksConfig" rollout status deployment/frontend --timeout=180s
+kubectl --kubeconfig="$doksConfig" rollout status deployment/worker --timeout=180s
+```
+
+**Set up HTTPS on a new cluster.** Install cert-manager with Gateway API support:
+
+```powershell
+helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager --version v1.21.3 --namespace cert-manager --create-namespace --set crds.enabled=true --set config.gatewayAPI.enabled=true --kubeconfig="$doksConfig" --wait --timeout 5m
+```
+
+For first-time certificate issuance, apply a temporary copy of `kubernetes/cloud/gateway.yaml` with only the HTTP listener on port 80. Wait for `kubectl --kubeconfig="$doksConfig" get gateway workspace-gateway` to show a public IP and `PROGRAMMED=True`. Point the Duck DNS hostname at that IP and confirm it resolves there. If you use a different hostname, update the hostname in the certificate, Gateway, and both route manifests.
+
+```powershell
+kubectl --kubeconfig="$doksConfig" apply -f kubernetes/cloud/certificate.yaml
+kubectl --kubeconfig="$doksConfig" wait --for=condition=Ready certificate/workspace-tls --timeout=180s
+kubectl --kubeconfig="$doksConfig" apply -f kubernetes/cloud/gateway.yaml -f kubernetes/cloud/frontend-route.yaml -f kubernetes/cloud/http-redirect.yaml
+```
+
+**Cloud verification.** HTTP returned a `301` redirect to HTTPS, and the HTTPS login page returned `200 OK`. The public app answered “Wednesday” from a test document and marked the request complete. PostgreSQL returned test row `1779` after pod replacement, and DigitalOcean Insights displayed CPU and memory metrics for the worker node.
+
+After the WebSocket update, an authenticated client connected to the public HTTPS endpoint, uploaded a test document, and received refresh messages that showed the document move from `pending` to `completed` without polling.
 
 ## 8. AI Assistance & Verification
 
@@ -449,7 +486,10 @@ Relevant Git commits are `bce7916`, `248ecd1`, and `2a02074`.
 [Describe document processing, worker implementation, LLM integration, and testing.]
 
 ### 9.4 Nathes Mehanathan — Deployment, Infrastructure & Security
-[Describe Docker Compose, Kubernetes, DigitalOcean deployment, monitoring, security, and testing.]
+
+Nathes was responsible for the project's deployment, infrastructure, and cloud security. Nathes extended the Docker Compose setup to run the frontend and API alongside PostgreSQL, packaged Lucas's API in a Docker image, and configured Nginx to route frontend API requests. Nathes integrated the team's combined code and verified that the frontend, API, PostgreSQL, and Nuo's worker ran together in Docker Compose and minikube.
+
+Nathes then deployed the four components to DigitalOcean Kubernetes, published the application images to a private registry, and used Kubernetes Secrets for the database credentials and Gemini API key. Nathes provisioned persistent storage for PostgreSQL and verified it by replacing the database pod and reading back the same test row. Nathes also checked CPU and memory usage in DigitalOcean Insights, configured public HTTPS using Duck DNS, the Cilium Gateway, and Let's Encrypt, and verified an HTTP redirect and a successful document-to-AI answer through the public URL.
 
 ## 10. Lessons Learned & Conclusion
 **Responsible: All members — Sid compiles the final version.**
