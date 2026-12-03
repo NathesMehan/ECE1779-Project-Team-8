@@ -9,6 +9,7 @@ import type { WorkspaceDocument } from '../types/document'
 import type { ChatJob } from '../types/chat'
 import Button from '../components/Button'
 import './ChatPage.css'
+import { subscribeToWorkspaceUpdates } from '../api/workspaceUpdates'
 
 function ChatPage() {
   const { workspaceId } = useParams<{ workspaceId: string }>()
@@ -70,42 +71,40 @@ function ChatPage() {
   }, [workspaceId])
 
   // Refresh document readiness and server-side query results.
-  useEffect(() => {
+    useEffect(() => {
     if (!workspaceId || !workspace) return
     let active = true
-    let timer: number | undefined
 
-    async function refresh() {
+    const unsubscribe = subscribeToWorkspaceUpdates(workspaceId, async () => {
       try {
         const [history, files] = await Promise.all([
-          getChatHistory(workspaceId!),
-          getDocuments(workspaceId!),
+          getChatHistory(workspaceId),
+          getDocuments(workspaceId),
         ])
+
         if (!active) return
-        const serverIds = new Set(history.map((job) => job.id))
-        setJobs((previous) => [
+
+        const serverIds = new Set(history.map(job => job.id))
+        setJobs(previous => [
           ...history,
-          ...previous.filter((job) => !serverIds.has(job.id)),
+          ...previous.filter(job => !serverIds.has(job.id)),
         ])
         setDocuments(files)
+
         const readyIds = new Set(
-          files.filter((file) => file.status === 'completed').map((file) => file.id),
+          files.filter(file => file.status === 'completed').map(file => file.id),
         )
-        setSelectedIds((previous) => previous.filter((id) => readyIds.has(id)))
+        setSelectedIds(previous => previous.filter(id => readyIds.has(id)))
       } catch (error) {
         if (active) {
           setError(error instanceof Error ? error.message : 'Unable to refresh chat.')
         }
-      } finally {
-        if (active) timer = window.setTimeout(refresh, 2000)
       }
-    }
-
-    timer = window.setTimeout(refresh, 2000)
+    })
 
     return () => {
       active = false
-      window.clearTimeout(timer)
+      unsubscribe()
     }
   }, [workspaceId, workspace])
 

@@ -4,11 +4,13 @@
 // { Pool } provides reusable postgresql connections
 // { createClient } creates redis client 
 // multer reads uploaded files
+// WebSocketServer provides a websocket server
 const express = require('express');
 const { Pool } = require('pg');
 const bcrypt = require('bcryptjs');
 const { randomBytes, createHash } = require('node:crypto');
 const multer = require('multer');
+const { WebSocket, WebSocketServer } = require('ws');
 
 // app is the express application to which middleware and routes are attached
 // port is where application will recieve HTTP requests
@@ -828,6 +830,148 @@ app.use((err, req, res, next) => {
 });
 
 // Start the server
-app.listen(port, () => {
-  console.log(`Server running on port ${port}`);
+const server = app.listen(port, () => {
+    console.log(`Server running on port ${port}`);
 });
+
+// Create a WebSocket server for workspace updates
+const workspaceUpdates = new WebSocketServer({
+    server,
+    path: "/api/workspace-updates",
+    maxPayload: 1024,
+});
+
+const workspaceSubscriptions = new Map();
+
+async function activeWorkspaceSessionHashes(workspaceId, tokenHashes) {
+    const { rows } = await pool.query(
+        `SELECT s.hashed_token
+         FROM sessions s
+         JOIN workspace_members m ON m.user_id = s.user_id
+         WHERE m.workspace_id = $1
+           AND s.hashed_token = ANY($2::text[])
+           AND s.expires_at > now()`,
+        [workspaceId, tokenHashes]
+    );
+
+    return new Set(rows.map(row => row.hashed_token));
+}
+
+// Handle WebSocket connections for workspace updates
+workspaceUpdates.on("connection", socket => {
+    const authTimeout = setTimeout(() => {
+        socket.close(1008, "Session required");
+    }, 5000);
+
+    socket.on("error", error => console.error("WebSocket error:", error.message));
+    socket.once("close", () => {
+        clearTimeout(authTimeout);
+        workspaceSubscriptions.delete(socket);
+    });
+
+    socket.once("message", async message => {
+        try {
+            const { token, workspaceId } = JSON.parse(message.toString()) ?? {};
+            const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+            if (typeof token !== "string" || !token ||
+                typeof workspaceId !== "string" || !uuid.test(workspaceId)) {
+                return socket.close(1008, "Invalid subscription");
+            }
+
+            const id = workspaceId.toLowerCase();
+            const tokenHash = createHash("sha256").update(token).digest("hex");
+            const allowed = await activeWorkspaceSessionHashes(id, [tokenHash]);
+
+            if (socket.readyState !== WebSocket.OPEN) return;
+            if (!allowed.has(tokenHash)) {
+                return socket.close(1008, "Workspace access denied");
+            }
+
+            clearTimeout(authTimeout);
+            workspaceSubscriptions.set(socket, { workspaceId: id, tokenHash });
+            socket.send("refresh");
+        } catch (error) {
+            if (error instanceof SyntaxError) {
+                return socket.close(1008, "Invalid subscription");
+            }
+            console.error("WebSocket subscription failed:", error.message);
+            socket.close(1011, "Could not verify access");
+        }
+    });
+});
+
+// Send a refresh message to all connected clients for a specific workspace
+async function sendWorkspaceRefresh(workspaceId) {
+    const subscriptions = [...workspaceSubscriptions].filter(
+        ([socket, subscription]) =>
+            socket.readyState === WebSocket.OPEN &&
+            subscription.workspaceId === workspaceId
+    );
+
+    if (subscriptions.length === 0) return;
+
+    const allowed = await activeWorkspaceSessionHashes(
+        workspaceId,
+        subscriptions.map(([, subscription]) => subscription.tokenHash)
+    );
+
+    for (const [socket, { tokenHash }] of subscriptions) {
+        if (socket.readyState !== WebSocket.OPEN) continue;
+
+        if (allowed.has(tokenHash)) {
+            socket.send("refresh");
+        } else {
+            socket.close(1008, "Workspace access denied");
+        }
+    }
+}
+
+// Listen for workspace updates from the database and notify connected clients
+async function listenForWorkspaceUpdates() {
+    let listener;
+    let failure;
+
+    try {
+        listener = await pool.connect();
+        const disconnected = new Promise(resolve => {
+            listener.on("error", resolve);
+            listener.once("end", () => resolve(new Error("Listener closed")));
+        });
+
+        function refresh(workspaceId) {
+            void sendWorkspaceRefresh(workspaceId).catch(error => {
+                console.error("Workspace update failed:", error.message);
+            });
+        }
+
+        listener.on("notification", ({ channel, payload }) => {
+            if (channel === "workspace_updates" && payload) refresh(payload);
+        });
+
+        await listener.query("LISTEN workspace_updates");
+        console.log("Listening for workspace updates");
+
+        const subscribedWorkspaces = new Set(
+            [...workspaceSubscriptions.values()].map(({ workspaceId }) => workspaceId)
+        );
+        for (const workspaceId of subscribedWorkspaces) refresh(workspaceId);
+
+        failure = await disconnected;
+    } catch (error) {
+        failure = error;
+    }
+
+    listener?.release(failure);
+    console.error("Workspace listener disconnected:", failure.message);
+    setTimeout(listenForWorkspaceUpdates, 1000).unref();
+}
+
+pool.on("error", error => console.error("Database pool error:", error.message));
+void listenForWorkspaceUpdates();
+
+// Ping connected clients every 30 seconds to keep WebSocket connections alive
+setInterval(() => {
+    for (const socket of workspaceUpdates.clients) {
+        if (socket.readyState === WebSocket.OPEN) socket.ping();
+    }
+}, 30_000).unref();

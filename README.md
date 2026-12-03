@@ -17,23 +17,23 @@
 
 ### 2.1 Motivation
 
-Students, researchers, and project teams often manage documents, source code, and other materials across multiple platforms. When using large language models (LLMs), users must repeatedly provide relevant project information, making collaboration and maintaining context inefficient.
+When interfacing with a large language model (LLM), individuals often upload various documents, research papers, code scripts, and other materials as context for the LLM's response. However, since AI rely on a context window, response accuracy degrades as the conversation extends. Moreover, research groups and corporate teams may use multiple platforms when working on the same project, which can become disorganized over time. Finally, as LLM's continue to become more ingrained within society, some teams would like to supervise how their members utilize AI resources to aid them. 
 
-To address this challenge, we developed **LLM Context Workspace**, a cloud-based application that combines document management, shared workspaces, AI-assisted analysis, and activity tracking. By centralizing project materials and maintaining shared project context, the application aims to simplify collaboration and support research and software development workflows.
+To address these gaps, we developed **LLM Context Workspace**, a cloud-based application that combines document management, shared workspaces, LLM support, and activity tracking. By centralizing project materials and maintaining shared project context for LLM's, the application aims to simplify collaboration and support research and software development workflows.
 
 ### 2.2 Project Objectives
 
 The primary objectives of LLM Context Workspace are to:
 
-1. **Centralize Project Materials:** Allow users to create workspaces and upload, organize, download, and delete project documents.
+1. Give workspace members a shared place to upload, download, and delete project files, with owner-controlled membership.
 
-2. **Enable AI-Assisted Analysis:** Integrate an LLM to answer questions, summarize information, and analyze selected project documents.
+2. Integrate an LLM to answer questions, summarize information, and analyze selected project documents.
 
-3. **Support Collaboration:** Provide user accounts, shared workspaces, and role-based access controls for workspace members.
+3. Preserve project documents, workspace information, activity records, and LLM interactions across sessions and application restarts.
 
-4. **Maintain Persistent History:** Preserve project documents, workspace information, activity records, and AI interactions across sessions and application restarts.
+4. Develop and deploy a containerized application using Docker, Docker Compose, PostgreSQL, persistent storage, Kubernetes, and DigitalOcean, with monitoring and observability functionality. 
 
-5. **Implement Cloud-Native Architecture:** Develop and deploy a containerized application using Docker, Docker Compose, PostgreSQL, persistent storage, Kubernetes, and DigitalOcean, with monitoring and additional security and real-time capabilities.
+5. Integrate Websockets to enhance real-time capabilities.
 
 ## 3. Technical Stack & Architecture
 **Responsible: All members — each writes their assigned subsection.**
@@ -41,9 +41,17 @@ The primary objectives of LLM Context Workspace are to:
 ### 3.1 System Architecture
 **Responsible: Nathes, with input from all members**
 
-[Describe the final system architecture and how its components communicate.]
+```mermaid
+flowchart TB
+    accTitle: LLM Context Workspace architecture
+    accDescr: Express handles browser requests through Nginx. Express and the background worker share PostgreSQL. The worker sends questions and document context to Gemini.
+    Browser["React in browser"] <-->|"Pages and requests"| Nginx["Nginx"]
+    Nginx <-->|"/api"| API["Express API"]
+    API <-->|"Data and queued jobs"| DB[("PostgreSQL")]
 
-**Include:** System architecture diagram.
+    Gemini["Gemini API"] <-->|"Question, context, answer"| Worker["Node.js worker"]
+    Worker <-->|"Job claims and results"| DB
+```
 
 ### 3.2 Frontend
 **Responsible: Sid**
@@ -57,9 +65,13 @@ For deployment, the frontend uses a **multi-stage Dockerfile** that builds the R
 ### 3.3 Backend API & Database
 **Responsible: Lucas**
 
-[Explain the backend architecture, REST endpoints, PostgreSQL schema, authentication/authorization, and state persistence.]
+Express handles requests from the browser under `/api`. For example, when a user opens Documents, Express verifies their access to that workspace and reads its file list from PostgreSQL. The database has a separate membership record for each user across different workspaces. This allows users to own one workspace and be a member of another. When a user creates a workspace, Express saves the workspace and makes them the owner in a single transaction.
 
-The current integration uses Express routes under `/api` and PostgreSQL for accounts, sessions, workspace memberships, uploaded file bytes, processing jobs, chat jobs, and activity history. Workspace access is checked on the server, and adding or removing members requires the owner role. Database triggers record new workspace, document, membership, and completed-query events.
+**Uploads and downloads.** When a member uploads a file, Express saves the file name, size, and original bytes in the `files` PostgreSQL table. It also creates a pending job in the `processing_jobs` table, allowing the background worker to extract text from the correct file. These two writes happen in one database transaction so that if either write fails, PostgreSQL rolls back the whole transaction. If both writes pass, Express returns HTTP 201 (indicating the request succeeded) with the file and job IDs. The file list on the web application shows the real-time extraction status. Downloading a file reads the original bytes from `files`.
+
+**LLM queries.** An LLM query request includes the question or statement sent by the user and the file IDs of the selected context documents. Express first verifies that those documents belong to the correct workspace and that the worker has successfully extracted the text from each file. It then saves the user text and file IDs in the `query_jobs` PostgreSQL table and returns HTTP 202 - Accepted. The browser can use the API to check the status of the job and load the LLM response once the background worker saves it to the same row of the `query_jobs` table and updates the status to processed. When a user navigates to the chat page, their saved history persists. 
+
+The [database schema](backend/schema.sql) also defines activity triggers. A trigger runs automatically when predesignated changes to particular tables occur. For example, inserting a file to the `files` table adds an upload entry to the workspace's Activity page. The local database stores its data on the `postgres_data` volume, so whenever a container is replaced, the new container can mount the volume and read the same records.
 
 ### 3.4 LLM Integration & Background Processing
 **Responsible: Nuo**
@@ -72,11 +84,15 @@ The current integration uses Express routes under `/api` and PostgreSQL for acco
 [Explain Docker Compose, Kubernetes orchestration, DigitalOcean infrastructure, persistent volumes, monitoring, and networking.]
 
 ### 3.6 Advanced Features
-**Responsible: Lucas, Nathes, and Sid**
+**Responsible: Lucas and Nathes**
 
-[Describe and verify at least two implemented advanced features, such as real-time WebSocket functionality and security enhancements. Explain technical decisions and integration.]
+**Signing in.** When a user registers an account, Express uses bcrypt to encode the password and store the resulting string along with the corresponding email in PostgreSQL. Bcrypt uses a random value called a salt, so two people who choose the same password are designated different stored hashes. At log-in, Express uses the email address to find the account and compares the entered password against that account's hash. A successful sign-in gives the browser a session token to include in future API requests. 
 
-**Evidence:** Relevant configuration, testing results, and monitoring screenshots.
+**Checking access.** PostgreSQL stores the token's hash and expiration time. Express checks the session on each protected request. The session token has a 24-hour expiry limit at which point the user must log-in again. However, if the user chooses to log-out, their session token is deleted and they must log-in again to access their workspaces. Express also checks the user's membership for the specific workspace they are trying to access. All users can perform file actions, but only the workspace owner can add or remove members.
+
+The cloud manifests reference Kubernetes Secrets for the database credentials and the worker's Gemini API key. The gateway handles HTTPS for requests from the browser.
+
+**Showing job progress.** The browser originally used HTTP polling to ask Express for job updates every two seconds in AI Chat. This was inefficient, but was reasonably close to real-time functionality for initial implementation. Currently, it receives updates over a WebSocket when a job’s status changes. PostgreSQL stores the status and result so users can see them when they return to the workspace.
 
 ## 4. Application Features
 **Responsible: Sid, Lucas, and Nuo**
@@ -107,7 +123,7 @@ The member management interface displays registered workspace members and their 
 
 [Describe document selection, question submission, background processing, generated responses, and chat history.]
 
-The AI chat interface allows users to select up to ten completed documents, enter a question, and submit a query job to the backend. The background worker retrieves extracted text, requests an answer from Gemini, and saves the result or failure reason. The interface polls real job statuses and displays persisted conversation history. AI answers require a configured Gemini API key and model access.
+The AI chat interface allows users to select up to ten completed documents, enter a question, and submit a query job to the backend. The background worker retrieves extracted text, requests an answer from Gemini, and saves the result or failure reason. The interface recieves job updates over a WebSocket and gets saved results via Express. AI answers require a configured Gemini API key and model access.
 
 ### 4.5 Testing & Verification
 **Responsible: All members**
@@ -199,19 +215,18 @@ Open [http://localhost:8080](http://localhost:8080). Register a server account t
 
 **Responsible: Lucas**
 
-[Database configuration, migrations, backend setup, and verification.]
+Docker Compose reads the database name, username, and password from the root `.env` file. Express and the background worker connect to PostgreSQL at `db:5432` inside the Compose network. From the host, connect to PostgreSQL at `127.0.0.1:5433` or to Express at `127.0.0.1:3000`.
 
-Compose passes database connection settings to the backend and worker using `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD`. PostgreSQL is available to host tools on `127.0.0.1:5433`; the backend is published on `127.0.0.1:3000`.
+PostgreSQL stores its data on the `postgres_data` volume. On the first start with a fresh volume, PostgreSQL runs [`backend/schema.sql`](backend/schema.sql) to create the app tables. If the volume already contains data, the schema command in §6.2 applies the current schema in one transaction and keeps existing records. Compose reuses the volume when you stop the app with `docker compose down` and start it again.
 
-The schema mount initializes fresh PostgreSQL volumes. Initialization scripts are not rerun automatically for existing volumes, so section 6.2 explicitly applies the idempotent `backend/schema.sql` with `ON_ERROR_STOP` inside a transaction. This adds the required schema updates and activity triggers while retaining existing rows. Activity tracking records future changes and does not backfill earlier browser history. Keep the `postgres_data` volume when stopping the application; `docker compose down` preserves it.
-
-Check database connectivity after starting the backend:
+After completing §6.2, check that Express can reach PostgreSQL and that the app tables exist.
 
 ```bash
-curl http://localhost:3000/health/db
+curl -fsS http://127.0.0.1:3000/health/db
+docker compose exec -T db sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dt public.*"'
 ```
 
-The expected response is `{"status":"ok"}`. This confirms connectivity; it does not replace the schema-application step.
+The first command should return `{"status":"ok"}`. The second should list tables such as `users`, `workspaces`, `files`, `processing_jobs`, and `query_jobs`.
 
 ### 6.4 Frontend Setup
 
@@ -416,7 +431,19 @@ Sidratul was responsible for developing the application's frontend using React, 
 To enable independent development, Sidratul implemented mock APIs and browser storage for testing frontend workflows before the backend was available. Additionally, Sidratul configured a multi-stage Dockerfile and Nginx for containerized frontend deployment. Responsibilities also included local testing, coordinating frontend-backend integration requirements, and preparing frontend documentation for the final report.
 
 ### 9.2 Lucas Musselman — Backend API & Database
-[Describe backend implementation, API development, database design, persistence, and testing.]
+
+Lucas wrote the Express routes for registration, sign-in, workspaces, files, and LLM queries, and designed the PostgreSQL schema. He designed file uploads such that the original file and the job to extract its text are saved together in PostgreSQL. He also wrote the download route that reads the original file bytes from PostgreSQL.
+
+He connected the existing React UI pages to the Express API by replacing the mock files created by Sidratul, and updated how the frontend restores sessions and reads job status. Moreover, he added server checks for owner and member permissions to perform file actions and add/remove other members. He also implemented database triggers for the activity history and connected the existing worker and database schema to the local Docker Compose setup.
+
+Lucas wrote the backend integration test, which verifies the following functionalities: 
+- logging out invalidates a session
+- users outside a workspace are denied access
+- only owners can manage member roles
+- files can be downloaded byte for byte 
+- saved job status and activity history work as intended
+
+Relevant Git commits are `bce7916`, `248ecd1`, and `2a02074`.
 
 ### 9.3 Nuo Cheng — LLM Integration & Background Processing
 [Describe document processing, worker implementation, LLM integration, and testing.]
@@ -433,9 +460,14 @@ Developing LLM Context Workspace highlighted the importance of modular architect
 
 During frontend development, using mock APIs enabled interface development and testing before backend availability. This demonstrated the benefits of independent development while emphasizing the need for end-to-end testing to verify that components function correctly together.
 
-## Video Demo
+## 11. Video Demo
 **Responsible: All members**
 
 **Video URL:** [Insert video link]
 
 [Provide a 2–5 minute demonstration of the deployed application, its main features, and important cloud technologies.]
+
+## 12. Citations
+
+[1]   Liu, N. F., Lin, K., Hewitt, J., Paranjape, A., Bevilacqua, M., Petroni, F., & Liang, P. (2024). Lost in the middle: How language models use long contexts. Transactions of the Association
+      for Computational Linguistics, 12, 157–173. https://doi.org/10.1162/tacl_a_00638
