@@ -202,3 +202,39 @@ DROP TRIGGER IF EXISTS query_activity ON query_jobs;
 CREATE TRIGGER query_activity
 AFTER UPDATE OF status ON query_jobs
 FOR EACH ROW EXECUTE FUNCTION record_workspace_activity();
+
+-- Triggers to notify WebSocket clients of workspace updates (job add/delete, status change, etc.)
+CREATE OR REPLACE FUNCTION notify_workspace_update()
+RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    target_workspace uuid;
+BEGIN
+    IF TG_TABLE_NAME = 'processing_jobs' THEN
+        SELECT workspace_id INTO target_workspace
+        FROM files WHERE id = NEW.file_id;
+    ELSIF TG_OP = 'DELETE' THEN
+        target_workspace := OLD.workspace_id;
+    ELSE
+        target_workspace := NEW.workspace_id;
+    END IF;
+
+    IF target_workspace IS NOT NULL THEN
+        PERFORM pg_notify('workspace_updates', target_workspace::text);
+    END IF;
+
+    RETURN NULL;
+END;
+$$;
+
+CREATE OR REPLACE TRIGGER file_workspace_update
+AFTER INSERT OR DELETE ON files
+FOR EACH ROW EXECUTE FUNCTION notify_workspace_update();
+
+CREATE OR REPLACE TRIGGER processing_workspace_update
+AFTER UPDATE OF status ON processing_jobs
+FOR EACH ROW WHEN (OLD.status IS DISTINCT FROM NEW.status)
+EXECUTE FUNCTION notify_workspace_update();
+
+CREATE OR REPLACE TRIGGER query_workspace_update
+AFTER INSERT OR UPDATE OF status ON query_jobs
+FOR EACH ROW EXECUTE FUNCTION notify_workspace_update();

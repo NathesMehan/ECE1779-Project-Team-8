@@ -1,5 +1,5 @@
-
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { subscribeToWorkspaceUpdates } from '../api/workspaceUpdates'
 import { Link, useParams } from 'react-router-dom'
 import {
   getDocuments,
@@ -22,14 +22,14 @@ function DocumentsPage() {
   const [notice, setNotice] = useState('')
 
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const hasActiveDocuments = documents.some(
-    (file) => file.status === 'pending' || file.status === 'processing'
-  )
+  const latestDocumentRequest = useRef(0)
 
-  async function refreshDocuments(id: string) {
+  const refreshDocuments = useCallback(async (id: string) => {
+    const request = ++latestDocumentRequest.current
     const result = await getDocuments(id)
-    setDocuments(result)
-  }
+
+    if (request === latestDocumentRequest.current) setDocuments(result)
+  }, [])
 
   useEffect(() => {
     setLoading(true)
@@ -72,32 +72,26 @@ function DocumentsPage() {
     }
   }, [workspaceId])
 
-  useEffect(() => {
-    if (!workspaceId || loading || !hasActiveDocuments) return
-
+    useEffect(() => {
+    if (!workspaceId || loading) return
     let active = true
-    let timeout: ReturnType<typeof window.setTimeout>
 
-    async function poll() {
+    const unsubscribe = subscribeToWorkspaceUpdates(workspaceId, async () => {
       try {
-        const files = await getDocuments(workspaceId!)
-        if (active) setDocuments(files)
+        await refreshDocuments(workspaceId)
       } catch (error) {
         if (active) {
           setError(error instanceof Error ? error.message : 'Unable to refresh documents.')
         }
-      } finally {
-        if (active) timeout = window.setTimeout(poll, 2000)
       }
-    }
-
-    timeout = window.setTimeout(poll, 2000)
+    })
 
     return () => {
       active = false
-      window.clearTimeout(timeout)
+      latestDocumentRequest.current += 1
+      unsubscribe()
     }
-  }, [workspaceId, loading, hasActiveDocuments])
+  }, [workspaceId, loading, refreshDocuments])
 
   async function handleUpload(
     event: React.ChangeEvent<HTMLInputElement>

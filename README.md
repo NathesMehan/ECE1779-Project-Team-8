@@ -123,7 +123,7 @@ The member management interface displays registered workspace members and their 
 
 [Describe document selection, question submission, background processing, generated responses, and chat history.]
 
-The AI chat interface allows users to select up to ten completed documents, enter a question, and submit a query job to the backend. The background worker retrieves extracted text, requests an answer from Gemini, and saves the result or failure reason. The interface polls real job statuses and displays persisted conversation history. AI answers require a configured Gemini API key and model access.
+The AI chat interface allows users to select up to ten completed documents, enter a question, and submit a query job to the backend. The background worker retrieves extracted text, requests an answer from Gemini, and saves the result or failure reason. The interface recieves job updates over a WebSocket and gets saved results via Express. AI answers require a configured Gemini API key and model access.
 
 ### 4.5 Testing & Verification
 **Responsible: All members**
