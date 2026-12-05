@@ -3,17 +3,15 @@
 **University of Toronto | Team 8**
 
 ## 1. Team Information
-**Responsible: Sid**
 
 | Name | Student Number | Email | Responsibility |
 |---|---|---|---|
-| Sidratul Muntaha | 1007249737 | [Email] | Frontend & Collaboration |
-| Lucas Musselman | 1013988534 | [Email] | Backend API & Database |
-| Nuo Cheng | 1013580643 | [Email] | LLM Integration & Background Processing |
-| Nathes Mehanathan | 1007195394 | [Email] | Deployment, Infrastructure & Security |
+| Sidratul Muntaha | 1007249737 | sidratul.muntaha@mail.utoronto.ca | Frontend & Collaboration |
+| Lucas Musselman | 1013988534 | lucas.musselman@mail.utoronto.ca | Backend API & Database |
+| Nuo Cheng | 1013580643 | nuonuo.cheng@mail.utoronto.ca | LLM Integration & Background Processing |
+| Nathes Mehanathan | 1007195394 | nathes.mehanathan@mail.utoronto.ca | Deployment, Infrastructure & Security |
 
 ## 2. Motivation & Objectives
-**Responsible: Sid**
 
 ### 2.1 Motivation
 
@@ -36,10 +34,8 @@ The primary objectives of LLM Context Workspace are to:
 5. Integrate Websockets to enhance real-time capabilities.
 
 ## 3. Technical Stack & Architecture
-**Responsible: All members — each writes their assigned subsection.**
 
 ### 3.1 System Architecture
-**Responsible: Nathes, with input from all members**
 
 ```mermaid
 flowchart TB
@@ -54,7 +50,6 @@ flowchart TB
 ```
 
 ### 3.2 Frontend
-**Responsible: Sid**
 
 The frontend was developed using **React, TypeScript, and Vite**, providing a component-based architecture with efficient development and production builds. React Router manages navigation between authentication, dashboard, workspace, document, member management, AI chat, and activity pages. Reusable components, including the application layout, sidebar, and forms, maintain a consistent interface.
 
@@ -63,7 +58,6 @@ Authentication state is managed through React Context, while protected routes wa
 For deployment, the frontend uses a **multi-stage Dockerfile** that builds the React application using Node.js and serves the compiled static files through Nginx. Nginx also supports client-side routing and reverse-proxies API requests to the backend.
 
 ### 3.3 Backend API & Database
-**Responsible: Lucas**
 
 Express handles requests from the browser under `/api`. For example, when a user opens Documents, Express verifies their access to that workspace and reads its file list from PostgreSQL. The database has a separate membership record for each user across different workspaces. This allows users to own one workspace and be a member of another. When a user creates a workspace, Express saves the workspace and makes them the owner in a single transaction.
 
@@ -79,7 +73,6 @@ The [database schema](backend/schema.sql) also defines activity triggers. A trig
 [Explain document extraction, processing jobs, LLM API integration, response generation, and storage.]
 
 ### 3.5 Cloud Infrastructure & Deployment Architecture
-**Responsible: Nathes**
 
 Docker Compose runs Nginx and the React frontend, the Express API, the background worker, and PostgreSQL on a shared local network. The frontend proxies `/api/` to the backend. Both the API and the worker reach PostgreSQL at `db:5432` in Compose and at `postgres:5432` in Kubernetes.
 
@@ -88,7 +81,6 @@ We tested the Kubernetes manifests in minikube before deploying to DigitalOcean 
 A Cilium Gateway exposes the frontend Service over HTTPS and redirects HTTP requests. Duck DNS points the hostname to the DigitalOcean load balancer, and cert-manager obtains the Let's Encrypt certificate. Kubernetes Secrets supply the database credentials and Gemini key. DigitalOcean Insights shows CPU and memory usage for the worker node.
 
 ### 3.6 Advanced Features
-**Responsible: Lucas and Nathes**
 
 **Signing in.** When a user registers an account, Express uses bcrypt to encode the password and store the resulting string along with the corresponding email in PostgreSQL. Bcrypt uses a random value called a salt, so two people who choose the same password are designated different stored hashes. At log-in, Express uses the email address to find the account and compares the entered password against that account's hash. A successful sign-in gives the browser a session token to include in future API requests. 
 
@@ -99,45 +91,24 @@ The cloud manifests reference Kubernetes Secrets for the database credentials an
 **Showing job progress.** The browser originally used HTTP polling to ask Express for job updates every two seconds in AI Chat. This was inefficient, but was reasonably close to real-time functionality for initial implementation. Currently, it receives updates over a WebSocket when a job’s status changes. PostgreSQL stores the status and result so users can see them when they return to the workspace.
 
 ## 4. Application Features
-**Responsible: Sid, Lucas, and Nuo**
 
 ### 4.1 Authentication & Workspace Management
-**Responsible: Sid + Lucas**
-
-[Describe login, registration, workspace creation, workspace listing, and access management.]
 
 The frontend provides login and registration interfaces with input validation, backend session restoration, and logout functionality. Protected routes prevent unauthenticated users from accessing application pages. Users can create workspaces, view their accessible workspaces in **My Workspaces**, and navigate to individual workspace pages. Accounts and workspace data are stored in PostgreSQL.
 
 ### 4.2 Document Management
-**Responsible: Sid + Lucas + Nuo**
-
-[Describe file uploading, downloading, deleting, validation, storage, and processing status.]
 
 The document management interface uploads, downloads, and deletes files through the backend. Supported extraction formats are **PDF, DOCX, TXT, Markdown (`.md`), and Python (`.py`)**, with a maximum file size of **10 MB**. Uploading creates a pending extraction job; the background worker extracts text and changes its status to completed or failed. The interface refreshes pending/processing documents and displays processing errors.
 
 ### 4.3 Workspace Collaboration
-**Responsible: Sid + Lucas**
-
-[Describe member management, owner/member roles, permissions, and activity tracking.]
 
 The member management interface displays registered workspace members and their assigned roles. Owners can add an existing registered account by email and remove members; the owner cannot be removed. The backend enforces these permissions. The activity history page retrieves persisted workspace events and supports filtering by event category.
 
 ### 4.4 AI Chat & Document Queries
-**Responsible: Sid + Nuo**
-
-[Describe document selection, question submission, background processing, generated responses, and chat history.]
 
 The AI chat interface allows users to select up to ten completed documents, enter a question, and submit a query job to the backend. The background worker retrieves extracted text, requests an answer from Gemini, and saves the result or failure reason. The interface recieves job updates over a WebSocket and gets saved results via Express. AI answers require a configured Gemini API key and model access.
 
-### 4.5 Testing & Verification
-**Responsible: All members**
-
-[Summarize actual testing methods, observed results, technical limitations, and evidence of end-to-end functionality.]
-
-**Include:** A concise test-results table covering frontend, backend, database persistence, LLM processing, Kubernetes, monitoring, and advanced features.
-
 ## 5. User Guide
-**Responsible: Sid**
 
 ### 5.1 Accessing the Application
 
@@ -177,11 +148,7 @@ Navigate to **Activity** using the sidebar or through an individual workspace. T
 
 ## 6. Development Guide
 
-**Responsible: Nathes, with input from Lucas, Nuo, and Sid**
-
 ### 6.1 Prerequisites
-
-**Nathes, Lucas, Nuo: Add additional prerequisites for Kubernetes, PostgreSQL, backend services, and LLM processing.**
 
 The following software is required for local development:
 
@@ -191,8 +158,6 @@ The following software is required for local development:
 - **Web Browser:** For accessing and testing the frontend application.
 
 ### 6.2 Local Setup
-
-**Responsible: Nathes**
 
 Clone the repository and open its root directory. If you already have a checkout, use a version containing the integrated frontend, backend, and worker.
 
@@ -218,8 +183,6 @@ Open [http://localhost:8080](http://localhost:8080) and register a test account.
 
 ### 6.3 Database & Backend Setup
 
-**Responsible: Lucas**
-
 Docker Compose reads the database name, username, and password from the root `.env` file. Express and the background worker connect to PostgreSQL at `db:5432` inside the Compose network. From the host, connect to PostgreSQL at `127.0.0.1:5433` or to Express at `127.0.0.1:3000`.
 
 PostgreSQL stores its data on the `postgres_data` volume. On the first start with a fresh volume, PostgreSQL runs [`backend/schema.sql`](backend/schema.sql) to create the app tables. If the volume already contains data, the schema command in §6.2 applies the current schema in one transaction and keeps existing records. Compose reuses the volume when you stop the app with `docker compose down` and start it again.
@@ -234,8 +197,6 @@ docker compose exec -T db sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d 
 The first command should return `{"status":"ok"}`. The second should list tables such as `users`, `workspaces`, `files`, `processing_jobs`, and `query_jobs`.
 
 ### 6.4 Frontend Setup
-
-**Responsible: Sid**
 
 The frontend is implemented using React, TypeScript, and Vite. For hot-reload development, complete section 6.2 first so the backend, database, and worker are running. Then navigate to the `frontend` directory and install dependencies:
 
@@ -272,10 +233,6 @@ Run the Compose command from the repository root after completing section 6.2. T
 
 ### 6.5 LLM & Background Worker Setup
 
-**Responsible: Nuo**
-
-[Required environment variables, worker configuration, and LLM setup.]
-
 Compose builds `worker/Dockerfile` and starts `worker/worker.js`. The worker polls PostgreSQL for pending extraction and query jobs, saves their results, and marks failed jobs with an error message. It also detects processing jobs that have remained unfinished for too long.
 
 The worker receives the same database connection settings as the backend. `GEMINI_API_KEY` and optional `GEMINI_MODEL` are passed from the root `.env` by Compose. Document extraction works without a key; AI queries fail with a configuration error until a valid key and model access are available.
@@ -287,16 +244,6 @@ docker compose logs --tail=50 worker
 ```
 
 ### 6.6 Testing Instructions
-
-**Responsible: All members**
-
-**Sid: Add final test results and any completed frontend-backend integration tests.**
-
-**Lucas: Add backend API and database testing instructions.**
-
-**Nuo: Add document extraction, background processing, and LLM testing instructions.**
-
-**Nathes: Add Docker Compose, Kubernetes, persistent storage, deployment, and monitoring verification instructions.**
 
 The frontend can be verified independently using the following commands from the `frontend` directory:
 
@@ -405,10 +352,9 @@ kubectl --context=minikube rollout status deployment/postgres --timeout=120s
   kubectl --context=minikube exec -i deployment/postgres -- sh -c 'psql -v ON_ERROR_STOP=1 -U $POSTGRES_USER -d $POSTGRES_DB'
 ```
 
-**DigitalOcean deployment and monitoring.** After deploying to DigitalOcean, check that the workloads are ready and the PostgreSQL PVC is bound to cloud-backed storage. Repeat the pod replacement test in the cloud cluster. Open the public HTTPS URL and verify the frontend and API. In the DigitalOcean monitoring dashboard, confirm that metrics are being collected and record the configured dashboard or alert. Cloud deployment and monitoring verification are pending.
+**DigitalOcean deployment and monitoring.** After deploying to DigitalOcean, check that the workloads are ready and the PostgreSQL PVC is bound to cloud-backed storage. Repeat the pod replacement test in the cloud cluster. Open the public HTTPS URL and verify the frontend and API. In the DigitalOcean monitoring dashboard, confirm that metrics are being collected and record the configured dashboard or alert. 
 
 ## 7. Deployment Information
-**Responsible: Nathes**
 
 **Live application** · [https://ece1779-team8.duckdns.org](https://ece1779-team8.duckdns.org)
 
@@ -450,16 +396,15 @@ After the WebSocket update, an authenticated client connected to the public HTTP
 
 ## 8. AI Assistance & Verification
 
-**Lucas, Nuo, Nathes: Add significant AI contributions, any incorrect or incomplete suggestions, and how they were verified or corrected.**
+ChatGPT was used to assist with project planning, architectural decisions, frontend development, and debugging. During initial planning, AI helped explore potential features, including research assistance, code analysis, and document version tracking. The team evaluated these suggestions based on feasibility and project scope, ultimately deferring version tracking.
 
-AI tools, primarily ChatGPT, were used to support project planning, technical exploration, frontend development, and debugging. During the proposal stage, AI helped evaluate potential features, including research assistance, code analysis, and document version tracking. The team assessed these suggestions against project scope and feasibility, ultimately prioritizing research and code assistance while deferring version tracking.
+AI also supported React development, API design, and Docker/Nginx configuration. Suggested implementations were reviewed, modified where necessary, and verified through builds, automated tests, manual integration testing, and deployment checks.
 
-During frontend development, AI assisted with React component implementation, routing, mock API design, and Docker/Nginx configuration. AI-generated suggestions were reviewed and adjusted based on application requirements. The frontend was verified through local execution, manual interface testing, and a successful Docker build.
+During frontend development, an AI-generated implementation of the centralized REST API client introduced a TypeScript syntax incompatibility. The generated `ApiError` class used a parameter property (`public status: number`), which was not supported by the project's TypeScript configuration with `erasableSyntaxOnly` enabled. This caused the production build to fail with error `TS1294`. The issue was corrected by explicitly declaring and initializing the `status` property within the class. The correction was verified by successfully running `npm run build`, confirming that the frontend compiled without errors.
 
-Representative AI interactions, including their limitations and verification steps, are documented separately in [ai-session.md](./ai-session.md).
+Representative interactions and their evaluation are documented in [ai-session.md](./ai-session.md).
 
 ## 9. Individual Contributions
-**Responsible: Each member writes their own contribution.**
 
 ### 9.1 Sidratul Muntaha — Frontend & Collaboration
 
@@ -483,7 +428,8 @@ Lucas wrote the backend integration test, which verifies the following functiona
 Relevant Git commits are `bce7916`, `248ecd1`, and `2a02074`.
 
 ### 9.3 Nuo Cheng — LLM Integration & Background Processing
-[Describe document processing, worker implementation, LLM integration, and testing.]
+
+Nuo developed the background worker responsible for processing queued document extraction and LLM query jobs. This included extracting text from supported documents, integrating Google Gemini, saving generated responses and processing statuses in PostgreSQL, and handling failed or stalled jobs. The worker includes automated tests for document processing and LLM workflows.
 
 ### 9.4 Nathes Mehanathan — Deployment, Infrastructure & Security
 
@@ -492,20 +438,16 @@ Nathes was responsible for the project's deployment, infrastructure, and cloud s
 Nathes then deployed the four components to DigitalOcean Kubernetes, published the application images to a private registry, and used Kubernetes Secrets for the database credentials and Gemini API key. Nathes provisioned persistent storage for PostgreSQL and verified it by replacing the database pod and reading back the same test row. Nathes also checked CPU and memory usage in DigitalOcean Insights, configured public HTTPS using Duck DNS, the Cilium Gateway, and Let's Encrypt, and verified an HTTP redirect and a successful document-to-AI answer through the public URL.
 
 ## 10. Lessons Learned & Conclusion
-**Responsible: All members — Sid compiles the final version.**
 
-**Lucas, Nuo, Nathes: Add key technical challenges, architectural trade-offs, and lessons learned from backend development, LLM processing, Kubernetes, persistence, and cloud deployment.**
+Developing LLM Context Workspace demonstrated the importance of modular architecture and coordination between independently developed components. Using mock APIs allowed frontend development to progress before backend availability, but integrating the services highlighted the need for consistent API contracts and end-to-end verification.
 
-Developing LLM Context Workspace highlighted the importance of modular architecture, clear team responsibilities, and early coordination between application components. Separating the frontend, backend, background processing, and database allowed team members to develop their components independently. However, this approach also introduced integration challenges, particularly in establishing consistent API contracts and coordinating dependencies between services.
+Separating the backend and background worker enabled asynchronous document processing without blocking regular application requests. PostgreSQL provided persistent application state, while Docker and Kubernetes supported reproducible deployment and container orchestration. Key challenges included coordinating service integration, configuring persistent storage, and establishing secure cloud access.
 
-During frontend development, using mock APIs enabled interface development and testing before backend availability. This demonstrated the benefits of independent development while emphasizing the need for end-to-end testing to verify that components function correctly together.
+Overall, the team successfully developed and deployed a cloud-native collaborative workspace integrating document management, AI-assisted queries, persistent storage, role-based access control, and real-time updates. The project demonstrated practical applications of containerization, orchestration, and cloud infrastructure management.
 
 ## 11. Video Demo
-**Responsible: All members**
 
-**Video URL:** [Insert video link]
-
-[Provide a 2–5 minute demonstration of the deployed application, its main features, and important cloud technologies.]
+**Video URL:** https://www.youtube.com/watch?v=RQWL-hYhENE
 
 ## 12. Citations
 
