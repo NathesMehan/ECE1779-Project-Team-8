@@ -70,7 +70,11 @@ The [database schema](backend/schema.sql) also defines activity triggers. A trig
 ### 3.4 LLM Integration & Background Processing
 **Responsible: Nuo**
 
-[Explain document extraction, processing jobs, LLM API integration, response generation, and storage.]
+The background worker handles document extraction and LLM queries asynchronously. It supports PDF, DOCX, TXT, Markdown, and Python files. When a user uploads a document, the backend creates a processing job in PostgreSQL. The worker retrieves the pending job, extracts the document text, stores the extracted content in the database, and updates the job status.
+
+When a user submits a question, the backend creates a query job. The worker retrieves the relevant document content from PostgreSQL and sends it together with the user's question to the Gemini API. We selected `gemini-3.5-flash` after evaluating several models based on response speed and reliability.
+
+The LLM service uses streaming to receive generated text incrementally rather than waiting for the entire response. The worker accumulates the text chunks, stores the complete response in PostgreSQL, and marks the query job as completed. Error handling and retry mechanisms improve processing reliability, while failed jobs are recorded with corresponding error messages. The Gemini API key is supplied through environment variables to avoid exposing credentials in the source code.
 
 ### 3.5 Cloud Infrastructure & Deployment Architecture
 
@@ -156,6 +160,8 @@ The following software is required for local development:
 - **Node.js 24 and npm:** For installing frontend dependencies and running the React application.
 - **Docker and Docker Compose:** For building and running containerized services.
 - **Web Browser:** For accessing and testing the frontend application.
+- **minikube and `kubectl`:** For running and testing the Kubernetes deployment locally.
+- **DigitalOcean kubeconfig and Helm:** Use the kubeconfig with `kubectl` to deploy to DigitalOcean. Helm is needed to install cert-manager when setting up HTTPS on a new cluster.
 
 ### 6.2 Local Setup
 
@@ -276,11 +282,9 @@ Manual integration checks for the running Compose application:
 
 Frontend build/lint checks and mocked worker tests do not verify live Gemini access. Record live LLM and deployed-environment results separately after running those checks.
 
-#### Earlier infrastructure verification (Nathes)
+#### Infrastructure verification (Nathes)
 
-The following records earlier infrastructure checks. They provide routing and storage evidence; rerun the application checks above for the current integration.
-
-**Docker Compose.** After starting the services in section 6.2, run `docker compose ps`. PostgreSQL should show `healthy`, backend/worker/frontend should be running, and the frontend should load at [http://localhost:8080/login](http://localhost:8080/login). The earlier frontend/database-only setup passed its page-load and database-health checks.
+**Docker Compose.** After starting the services in section 6.2, run `docker compose ps`. PostgreSQL should show `healthy`, backend/worker/frontend should be running, and the frontend should load at [http://localhost:8080/login](http://localhost:8080/login). The integrated Compose app passed browser sign-up, document processing, and a document-to-answer test.
 
 **Compose persistent storage.** In PowerShell, write a fresh test row, recreate the database container, and query for the same row. Continue past the insert once it reports `INSERT 0 1`.
 
@@ -299,41 +303,42 @@ docker compose up -d --force-recreate --wait db
 
 The original Compose test returned row `1779` after container replacement.
 
-**Kubernetes and persistent storage (minikube).** Use the setup below to reproduce the local cluster checks.
+**Kubernetes verification (minikube).** From the repo root, start minikube, then build and load the three images expected by the local manifests.
 
-Run these PowerShell commands from the repository root with Docker Desktop running and `minikube` and `kubectl` installed.
+```powershell
+minikube -p minikube start --driver=docker
+foreach ($component in @('frontend', 'backend', 'worker')) {
+  $image = "ece1779-${component}:integration-v1"
+  docker build -t $image "./$component"
+  minikube -p minikube image load $image
+}
+```
 
-1. Start minikube and load the frontend image into the cluster.
+In the default namespace, create `postgres-env` from a private environment file containing only `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD`. For AI answers, create `gemini-env` from a separate file containing `GEMINI_API_KEY`. Reuse the Secrets if they already exist.
 
-   ```powershell
-   minikube -p minikube start --driver=docker
-   kubectl --context=minikube get nodes
-   docker build -t context-workspace-frontend:dev ./frontend
-   minikube -p minikube image load context-workspace-frontend:dev
-   ```
+```powershell
+kubectl --context=minikube create secret generic postgres-env --from-env-file=PATH_TO_POSTGRES_ENV
+kubectl --context=minikube create secret generic gemini-env --from-env-file=PATH_TO_GEMINI_ENV
+```
 
-2. If you do not already have a local `.env`, copy `.env.example` to `.env` and set the PostgreSQL password for local development. Use a file containing only `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` to create the Secret. Create it once per cluster and namespace.
+Replace the file placeholders with your actual paths. Start PostgreSQL and check that `postgres-data` is `Bound`, then apply the schema and start the remaining workloads.
 
-   ```powershell
-   kubectl --context=minikube create secret generic postgres-env --from-env-file=.env
-   ```
+```powershell
+kubectl --context=minikube apply -f kubernetes/postgres-pvc.yaml -f kubernetes/postgres-deployment.yaml -f kubernetes/postgres-service.yaml
+kubectl --context=minikube rollout status deployment/postgres --timeout=120s
+kubectl --context=minikube get pvc postgres-data
+Get-Content -Raw ./backend/schema.sql |
+  kubectl --context=minikube exec -i deployment/postgres -- sh -c 'psql -v ON_ERROR_STOP=1 --single-transaction -U $POSTGRES_USER -d $POSTGRES_DB -f -'
+kubectl --context=minikube apply -f kubernetes/backend-service.yaml -f kubernetes/backend-deployment.yaml -f kubernetes/worker-deployment.yaml
+kubectl --context=minikube rollout status deployment/backend --timeout=120s
+kubectl --context=minikube apply -f kubernetes/frontend-configmap.yaml -f kubernetes/frontend-service.yaml -f kubernetes/frontend-deployment.yaml
+kubectl --context=minikube rollout status deployment/frontend --timeout=120s
+kubectl --context=minikube rollout status deployment/worker --timeout=120s
+kubectl --context=minikube port-forward service/frontend 8081:80
+```
 
-3. Apply the manifests and wait for both Deployments. The `postgres-data` claim should be `Bound`.
+With port forwarding running, open [localhost:8081](http://localhost:8081), register or sign in, and upload a small text file. Check that its status reaches **Completed**. If the Gemini Secret is set, select the document in AI Chat and ask a question that the document answers. The document-to-answer flow passed in minikube before the WebSocket rollout.
 
-   ```powershell
-   kubectl --context=minikube apply -f kubernetes/
-   kubectl --context=minikube get pvc postgres-data
-   kubectl --context=minikube rollout status deployment/postgres --timeout=120s
-   kubectl --context=minikube rollout status deployment/frontend --timeout=120s
-   ```
-
-4. Forward the frontend Service to port 8081 and open [the sign-in page](http://localhost:8081/login). Press Ctrl+C to stop forwarding when finished.
-
-   ```powershell
-   kubectl --context=minikube port-forward service/frontend 8081:80
-   ```
-
-- **Frontend routing.** The earlier sign-in page loaded directly at `http://localhost:8081/login` through `service/frontend` while the frontend still used mock APIs. The current frontend uses backend authentication, and the current Kubernetes Nginx configuration forwards `/api/` to `backend:3000`. That earlier routing check does not verify current API behavior, schema initialization, or worker deployment.
 - **PostgreSQL persistence.** After inserting test row `1779`, restarting `deployment/postgres`, and waiting for the replacement pod, PostgreSQL returned the same row.
 
 To repeat the persistence check, insert a fresh marker, wait for the new pod, and query for the marker. Continue past the insert once PostgreSQL reports `INSERT 0 1`.
@@ -352,7 +357,9 @@ kubectl --context=minikube rollout status deployment/postgres --timeout=120s
   kubectl --context=minikube exec -i deployment/postgres -- sh -c 'psql -v ON_ERROR_STOP=1 -U $POSTGRES_USER -d $POSTGRES_DB'
 ```
 
-**DigitalOcean deployment and monitoring.** After deploying to DigitalOcean, check that the workloads are ready and the PostgreSQL PVC is bound to cloud-backed storage. Repeat the pod replacement test in the cloud cluster. Open the public HTTPS URL and verify the frontend and API. In the DigitalOcean monitoring dashboard, confirm that metrics are being collected and record the configured dashboard or alert. 
+**DigitalOcean deployment and monitoring.** Follow the deployment steps in [section 7](#7-deployment-information). Confirm the deployments are ready and `postgres-data` is bound to DigitalOcean Block Storage. The cloud persistence test returned row `1779` after PostgreSQL pod replacement. The DigitalOcean cluster's **Insights** tab displayed CPU and memory data for the worker node.
+
+**HTTPS and WebSockets.** Open the public app and verify that an HTTP request redirects to HTTPS. While signed in, open the workspace's Documents page. In browser DevTools, open **Network** and filter for WebSocket connections. Reload once to capture `workspace-updates`, then select **Messages** and upload a small text file. Verify that a new `refresh` message arrives and the file reaches **Completed** without another reload. This passed on DigitalOcean. If capturing evidence, omit the outgoing message containing the session token.
 
 ## 7. Deployment Information
 
@@ -442,6 +449,10 @@ Nathes then deployed the four components to DigitalOcean Kubernetes, published t
 Developing LLM Context Workspace demonstrated the importance of modular architecture and coordination between independently developed components. Using mock APIs allowed frontend development to progress before backend availability, but integrating the services highlighted the need for consistent API contracts and end-to-end verification.
 
 Separating the backend and background worker enabled asynchronous document processing without blocking regular application requests. PostgreSQL provided persistent application state, while Docker and Kubernetes supported reproducible deployment and container orchestration. Key challenges included coordinating service integration, configuring persistent storage, and establishing secure cloud access.
+
+The local backend initially reached a Windows PostgreSQL process on port 5432. The Compose database accepted the same credentials when tested inside its container. Checking which process owned port 5432 exposed the conflict. Publishing the Compose database on `127.0.0.1:5433` fixed the host connection, while containers still used `db:5432` internally. This made the value of testing each connection separately clear.
+
+Deploying WebSockets also required more than rebuilding the frontend and backend images. The PostgreSQL schema needed notification triggers and Nginx needed to forward the WebSocket upgrade. The final check was an authenticated connection through the public HTTPS endpoint that received updates while an uploaded document was processed.
 
 Overall, the team successfully developed and deployed a cloud-native collaborative workspace integrating document management, AI-assisted queries, persistent storage, role-based access control, and real-time updates. The project demonstrated practical applications of containerization, orchestration, and cloud infrastructure management.
 

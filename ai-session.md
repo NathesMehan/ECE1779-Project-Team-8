@@ -48,18 +48,18 @@ AI proposed an `ApiError` class using a TypeScript constructor parameter propert
 - Replaced the parameter property with an explicitly declared `status` field, initialized inside the `ApiError` constructor.
 - Re-ran `npm run build` successfully, verifying that the corrected REST API client compiled without errors.
 
-## Session 4: [Representative AI Interaction — To Be Added]
+## Session 4: Verifying WebSocket Updates on DigitalOcean
 
 ### Prompt
 
-[Insert an actual prompt from the team's development work. A useful candidate is an AI-assisted Docker/Nginx, Kubernetes, or backend integration debugging interaction where the team had to evaluate or modify the suggestion.]
+How do I verify that the updated deployment is using WebSockets on the live site?
 
 ### AI Response
 
-[Summarize the AI's specific recommendation. Include the relevant technical detail rather than a generic statement that AI helped.]
+AI suggested opening the Documents page on the public HTTPS site, using Chrome DevTools to inspect the `workspace-updates` connection, and uploading a small test file while watching the socket's Messages tab. A `refresh` message tells the frontend to fetch updated data, so the document status is checked on the page.
 
-### What Your Team Did With It
+### What Our Team Did With It
 
-- [Describe what the team accepted, changed, or rejected.]
-- [Identify any incorrect, incomplete, or unsuitable part of the response, if applicable.]
-- [Explain exactly how the team verified the final solution, e.g., build output, tests, logs, or live deployment checks.]
+- Signed in to the public deployment and opened the Documents page with DevTools recording network traffic.
+- Uploaded a small text file and observed incoming `refresh` messages on the `workspace-updates` connection.
+- Confirmed that the file reached **Completed** in the document list without manually reloading the page.
