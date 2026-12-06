@@ -68,11 +68,10 @@ Express handles requests from the browser under `/api`. For example, when a user
 The [database schema](backend/schema.sql) also defines activity triggers. A trigger runs automatically when predesignated changes to particular tables occur. For example, inserting a file to the `files` table adds an upload entry to the workspace's Activity page. The local database stores its data on the `postgres_data` volume, so whenever a container is replaced, the new container can mount the volume and read the same records.
 
 ### 3.4 LLM Integration & Background Processing
-**Responsible: Nuo**
 
 The background worker handles document extraction and LLM queries asynchronously. It supports PDF, DOCX, TXT, Markdown, and Python files. When a user uploads a document, the backend creates a processing job in PostgreSQL. The worker retrieves the pending job, extracts the document text, stores the extracted content in the database, and updates the job status.
 
-When a user submits a question, the backend creates a query job. The worker retrieves the relevant document content from PostgreSQL and sends it together with the user's question to the Gemini API. We selected `gemini-3.5-flash` after evaluating several models based on response speed and reliability.
+When a user submits a question, the backend creates a query job. The worker retrieves the relevant document content from PostgreSQL and sends it together with the user's question to the Gemini API. We selected `gemini-3.5-flash-lite` after evaluating several models based on response speed and reliability.
 
 The LLM service uses streaming to receive generated text incrementally rather than waiting for the entire response. The worker accumulates the text chunks, stores the complete response in PostgreSQL, and marks the query job as completed. Error handling and retry mechanisms improve processing reliability, while failed jobs are recorded with corresponding error messages. The Gemini API key is supplied through environment variables to avoid exposing credentials in the source code.
 
@@ -98,15 +97,19 @@ The cloud manifests reference Kubernetes Secrets for the database credentials an
 
 ### 4.1 Authentication & Workspace Management
 
-The frontend provides login and registration interfaces with input validation, backend session restoration, and logout functionality. Protected routes prevent unauthenticated users from accessing application pages. Users can create workspaces, view their accessible workspaces in **My Workspaces**, and navigate to individual workspace pages. Accounts and workspace data are stored in PostgreSQL.
+Users register with a name, email address, and password. When a user signs in, Express compares their password attempt with the hash stored in PostgreSQL and issues a session token if they resolve. When the user reloads the app, the frontend checks that session token with Express before opening protected pages. Signing out clears the browser  and deletes the session token.
+
+My Workspaces lists the workspaces the user owns or belongs to. When a user creates a workspace, Express saves it and assigns the creator the owner role. Express verifies workspace membership before returning workspace data, so access is enforced even if someone opens a workspace link directly.
 
 ### 4.2 Document Management
 
-The document management interface uploads, downloads, and deletes files through the backend. Supported extraction formats are **PDF, DOCX, TXT, Markdown (`.md`), and Python (`.py`)**, with a maximum file size of **10 MB**. Uploading creates a pending extraction job; the background worker extracts text and changes its status to completed or failed. The interface refreshes pending/processing documents and displays processing errors.
+Workspace members can upload, download, and delete files from the Documents page. The file picker lists PDF, DOCX, TXT, Markdown (.md), and Python (.py), which are supported for text extraction. Express rejects empty uploads and applies a 10 MB limit per file. It saves the original file bytes, file details, and a pending extraction job together in PostgreSQL.
+
+When the background worker picks up a job, it either saves the extracted text or an error. When the status changes, the browser receives a WebSocket notification and reloads the document list. Completed files become available as context in AI Chat, and the Documents page shows an error when extraction fails. Downloading retrieves the file, while deleting removes the file and its processing job.
 
 ### 4.3 Workspace Collaboration
 
-The member management interface displays registered workspace members and their assigned roles. Owners can add an existing registered account by email and remove members; the owner cannot be removed. The backend enforces these permissions. The activity history page retrieves persisted workspace events and supports filtering by event category.
+The Members page lists the people in a workspace and displays their roles. Owners and members can manage files and interact with the LLM, but only the owner can add add/remove other members. Express enforces these permissions on each membership change. 
 
 ### 4.4 AI Chat & Document Queries
 
@@ -116,39 +119,39 @@ The AI chat interface allows users to select up to ten completed documents, ente
 
 ### 5.1 Accessing the Application
 
-Access the application at **[Deployment URL]**. New users can select **Create an account** to register, while existing users can sign in using their email address and password. After authentication, users are redirected to the application dashboard.
+Access the application at [**\[LLM Context Workspace\]**](https://ece1779-team8.duckdns.org/login). New users can select **Create an account** to register, while existing users can sign in using their email address and password. After authentication, users are redirected to the application dashboard.
 
-**[Screenshot: Login/Registration Page]**
+![Sign-In Page](/demo-images/Screenshot%202026-12-05%20at%207.09.18 PM.png)
 
 ### 5.2 Workspace Management
 
 Navigate to **My Workspaces** using the sidebar and select **+ Create Workspace**. Enter a workspace name and description to create a new workspace. Existing workspaces are displayed as cards, which users can select to access workspace features.
 
-**[Screenshot: Workspace Dashboard]**
+![Dashboard](/demo-images/Screenshot%202026-12-05%20at%206.56.08 PM.png)
 
 ### 5.3 Document Management
 
 Open a workspace and navigate to **Documents**. Select **+ Upload Files** to upload PDF, DOCX, TXT, Markdown, or Python files, with a maximum size of 10 MB per file. The document table displays filenames, sizes, upload dates, processing statuses, and extraction errors. Wait for a document to become **completed** before selecting it for AI chat. Use the **Download** or **Delete** buttons to manage files.
 
-**[Screenshot: Document Management Page]**
+![Document Management Tab](/demo-images/Screenshot%202026-12-05%20at%206.56.21 PM.png)
 
 ### 5.4 Members & Collaboration
 
 Navigate to **Team Members** within a workspace to view members and their assigned roles. Workspace owners can select **+ Add Member** and enter the email address of an existing registered account. The member's name comes from that account. Owners can also remove existing members using the **Remove** button.
 
-**[Screenshot: Member Management Page]**
+![Member Management Tab](/demo-images/Screenshot%202026-12-05%20at%206.56.40 PM.png)
 
 ### 5.5 AI Chat
 
 Open **AI Chat** and select a workspace. Choose one to ten completed documents from the **Context Documents** panel, enter a question, and select **Send Message**. The chat displays the submitted question, processing status, and resulting response or error. Previous interactions are loaded from the backend.
 
-**[Screenshot: AI Chat Page]**
+![LLM Chat Tab](/demo-images/Screenshot%202026-12-05%20at%206.56.53 PM.png)
 
 ### 5.6 Activity History
 
 Navigate to **Activity** using the sidebar or through an individual workspace. The activity timeline displays recorded events, including document changes, membership updates, workspace creation, and completed AI queries. Users can filter events using **All Activity**, **Documents**, **Members**, **AI Queries**, or **Workspaces**.
 
-**[Screenshot: Activity Timeline Page]**
+![Activity History Tab](/demo-images/Screenshot%202026-12-05%20at%206.57.21 PM.png)
 
 ## 6. Development Guide
 
@@ -424,6 +427,8 @@ To enable independent development, Sidratul implemented mock APIs and browser st
 Lucas wrote the Express routes for registration, sign-in, workspaces, files, and LLM queries, and designed the PostgreSQL schema. He designed file uploads such that the original file and the job to extract its text are saved together in PostgreSQL. He also wrote the download route that reads the original file bytes from PostgreSQL.
 
 He connected the existing React UI pages to the Express API by replacing the mock files created by Sidratul, and updated how the frontend restores sessions and reads job status. Moreover, he added server checks for owner and member permissions to perform file actions and add/remove other members. He also implemented database triggers for the activity history and connected the existing worker and database schema to the local Docker Compose setup.
+
+Finally, he implemented a WebSocket channel for real-time communication between the front and backends.
 
 Lucas wrote the backend integration test, which verifies the following functionalities: 
 - logging out invalidates a session
