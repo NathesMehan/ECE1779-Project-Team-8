@@ -1,0 +1,31 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: letsencrypt
+  namespace: default
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: letsencrypt-account-key
+    solvers:
+      - http01:
+          gatewayHTTPRoute:
+            parentRefs:
+              - name: workspace-gateway
+                namespace: default
+                kind: Gateway
+                sectionName: http
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: workspace-tls
+  namespace: default
+spec:
+  secretName: workspace-tls
+  dnsNames:
+    - ece1779-team8.duckdns.org
+  issuerRef:
+    name: letsencrypt
+    kind: Issuer
