@@ -177,7 +177,7 @@ cd ECE1779-Project-Team-8
 
 Start Docker Desktop or your local Docker engine. If `.env` does not exist, copy `.env.example` to `.env` using `Copy-Item .env.example .env` in PowerShell or `cp .env.example .env` on macOS/Linux.
 
-Set `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` in `.env`. For an existing PostgreSQL volume, use the credentials it was initialized with. Set `GEMINI_API_KEY` to test AI answers. Document extraction works without a key. Leave `GEMINI_MODEL` blank to use the worker's default, or set it to a model your Gemini project can access. Keep real credentials in the ignored `.env` file.
+Set `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` in `.env`. For an existing PostgreSQL volume, use the credentials it was initialized with. Set `GEMINI_API_KEY` to the key sent to the TA **(Credentials sent to TA)** to interact with the LLM. Document extraction works without a key. Leave `GEMINI_MODEL` as Gemini-3.5-flash-lite model.
 
 From the repo root, start PostgreSQL, apply the schema, and build and start the other services:
 
